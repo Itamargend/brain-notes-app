@@ -234,6 +234,8 @@ final class AppModel {
     private(set) var listPreferences = ListPreferences()
     /// Sign in again was requested while data stays browsable.
     var showSignIn = false
+    /// Mirrors `BrainNotesApp`'s privacy cover state so modal sheets also cover note metadata/text when unfocused.
+    var isPrivacyCovered = false
     /// This session is the sample notes the user chose. A `-BNDemoFixtures` launch is not, unless it says so.
     private(set) var sampleMode = false
 
@@ -241,6 +243,8 @@ final class AppModel {
     private(set) var blackHole: BlackHoleUIState?
     /// Snapshots waiting for the swirl to finish (or for Undo after delete).
     private var blackHoleSnapshots: [DeletedNoteSnapshot] = []
+    /// Empty-subfolder `_folder.md` placeholders removed alongside a folder delete so Undo restores them too.
+    private var blackHoleDeletedPlaceholders: [String] = []
     private var blackHoleIntensity: BlackHoleIntensity = .light
     private var undoDismissTask: Task<Void, Never>?
 
@@ -766,6 +770,7 @@ final class AppModel {
         undoDismissTask = nil
         blackHole = nil
         blackHoleSnapshots = []
+        blackHoleDeletedPlaceholders = []
         openEditor = nil
         activeEditorPath = nil
         selectedNotePaths = []
@@ -1421,14 +1426,16 @@ final class AppModel {
         case .initialAfterSignIn:
             isAwaitingInitialGitHubGrant = false
             initialGrantBaseline = nil
-            if let single = Self.singleAutoConnectableRepo(in: result) {
+            // Auto-connect only when the GitHub grant actually changed from a known baseline; a cancelled sheet,
+            // failed browser launch, or spoofed `brainnotes://setup` lands on the picker for explicit confirmation.
+            if let single = Self.singleAutoConnectableRepo(in: result), didChange, baselineKnown {
                 await selectRepository(single, fromSettingsSwitch: false)
                 if phase != .ready {
                     repoSelectionAutoSelect = false
                     phase = .needsRepoSelection
                 }
             } else {
-                // Multiple private repos, "All repositories", public repos, 0 repos, or truncated list:
+                // Unchanged grant, multiple private repos, "All repositories", public repos, 0 repos, or truncated list:
                 // show the picker (plus "Create a new private brain"), and allow auto-connect if the user
                 // reopens GitHub during initial onboarding and narrows the grant to a single private repo.
                 repoSelectionAutoSelect = true
@@ -1454,8 +1461,11 @@ final class AppModel {
                     if repoIssue != nil {
                         await retryCurrentRepository()
                     }
-                } else {
+                } else if didChange, baselineKnown {
                     await selectRepository(single, fromSettingsSwitch: true)
+                } else {
+                    // Unchanged grant (cancelled switch, failed browser start, or spoofed callback): never wipe local notes.
+                    isPresentingRepoPicker = false
                 }
             } else if result.repositories.isEmpty, !didChange {
                 // User cancelled on GitHub while 0 repos were granted: keep current local notes untouched.
@@ -1780,6 +1790,21 @@ final class AppModel {
                 case let .noteMoved(from, to):
                     self.moved = (from, to)
                     self.changeTick += 1
+                    if let editor = self.openEditor, let openPath = editor.path, sameBytes(openPath, from) {
+                        editor.moved(to: to)
+                        self.activeEditorPath = to
+                    }
+                    if let r = self.router {
+                        if case let .note(openPath)? = r.detail, sameBytes(openPath, from) {
+                            r.detail = .note(to)
+                        }
+                        r.path = r.path.map { route in
+                            if case let .note(openPath) = route, sameBytes(openPath, from) {
+                                return .note(to)
+                            }
+                            return route
+                        }
+                    }
                 }
             }
         }
@@ -2175,7 +2200,7 @@ final class AppModel {
             for requested in unique {
                 let currentPath = (openEditorCurrent.map { sameBytes($0, requested) } == true ? openEditorCurrent : nil) ?? requested
                 let sourceFolder = SearchIndex.folder(of: currentPath)
-                if sameBytes(sourceFolder, cleanDest) {
+                if PathPolicy.sameLocation(sourceFolder, cleanDest) {
                     relocated.append((from: currentPath, to: currentPath))
                     continue
                 }
@@ -2228,7 +2253,7 @@ final class AppModel {
     }
 
     func leftNote() {
-        guard let s = session, repoIssue == nil, s.isDemo || sessionOwnerVerifiedThisLaunch else { return }
+        guard let s = session, repoIssue == nil, blackHole == nil, s.isDemo || sessionOwnerVerifiedThisLaunch else { return }
         Task { await s.engine.sync(.background) }
     }
 
@@ -2289,58 +2314,76 @@ final class AppModel {
         return localResult
     }
 
-    func moveFolder(path folder: String, into parent: String) async -> String? {
+    func moveFolderResult(path folder: String, into parent: String) async -> Result<String, NoteStore.FolderProblem> {
         await openEditor?.saveNow(self)
-        guard let s = session else { return nil }
+        guard let s = session else { return .failure(.notAllowed) }
         let cleanParent = parent.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let localMoved: String? = await Task.detached {
-            guard let relocated = try? s.store.moveFolderLocally(folder, into: cleanParent) else { return nil }
-            _ = try? s.store.ensureEmptyFoldersHavePlaceholders()
-            return relocated
+        let result: Result<String, NoteStore.FolderProblem> = await Task.detached {
+            do {
+                let relocated = try s.store.moveFolderLocally(folder, into: cleanParent)
+                _ = try? s.store.ensureEmptyFoldersHavePlaceholders()
+                return .success(relocated)
+            } catch let problem as NoteStore.FolderProblem {
+                return .failure(problem)
+            } catch {
+                return .failure(.notAllowed)
+            }
         }.value
-        if let relocated = localMoved {
+        if case let .success(relocated) = result {
             updateRoutesAfterFolderRelocation(from: folder, to: relocated)
             await noteSaved()
             syncImmediatelyIfReady()
         }
-        return localMoved
+        return result
+    }
+
+    func moveFolder(path folder: String, into parent: String) async -> String? {
+        guard case let .success(relocated) = await moveFolderResult(path: folder, into: parent) else { return nil }
+        return relocated
     }
 
     private func updateRoutesAfterFolderRelocation(from oldFolder: String, to newFolder: String) {
         guard !sameBytes(oldFolder, newFolder) else { return }
-        let prefix = oldFolder + "/"
-        if let r = router {
-            if case let .folder(current)? = r.content {
-                if sameBytes(current, oldFolder) {
-                    r.content = .folder(newFolder)
-                } else if current.hasPrefix(prefix) {
-                    r.content = .folder(newFolder + String(current.dropFirst(oldFolder.count)))
-                }
+        openEditor?.folderRelocated(from: oldFolder, to: newFolder)
+        func rebaseFolder(_ current: String) -> String? {
+            if PathPolicy.sameLocation(current, oldFolder) { return newFolder }
+            if PathPolicy.isInsideFolder(current, folder: oldFolder) {
+                return PathPolicy.rebasePath(current, from: oldFolder, to: newFolder)
             }
-            if case let .note(notePath)? = r.detail, notePath.hasPrefix(prefix) {
-                let rebased = newFolder + String(notePath.dropFirst(oldFolder.count))
+            return nil
+        }
+        if let r = router {
+            if case let .folder(current)? = r.content, let rebased = rebaseFolder(current) {
+                r.content = .folder(rebased)
+            }
+            if case let .note(notePath)? = r.detail, PathPolicy.isInsideFolder(notePath, folder: oldFolder) {
+                let rebased = PathPolicy.rebasePath(notePath, from: oldFolder, to: newFolder)
                 r.detail = .note(rebased)
                 openEditor?.moved(to: rebased)
                 activeEditorPath = rebased
+            } else if case let .compose(folder: current?, id: id)? = r.detail, let rebased = rebaseFolder(current) {
+                r.detail = .compose(folder: rebased, id: id)
             }
             r.path = r.path.map { route in
                 switch route {
                 case let .folder(current):
-                    if sameBytes(current, oldFolder) { return .folder(newFolder) }
-                    if current.hasPrefix(prefix) { return .folder(newFolder + String(current.dropFirst(oldFolder.count))) }
+                    if let rebased = rebaseFolder(current) { return .folder(rebased) }
                     return route
-                case let .note(notePath) where notePath.hasPrefix(prefix):
-                    let rebased = newFolder + String(notePath.dropFirst(oldFolder.count))
+                case let .note(notePath) where PathPolicy.isInsideFolder(notePath, folder: oldFolder):
+                    let rebased = PathPolicy.rebasePath(notePath, from: oldFolder, to: newFolder)
                     openEditor?.moved(to: rebased)
                     activeEditorPath = rebased
                     return .note(rebased)
+                case let .compose(folder: current?, id: id):
+                    if let rebased = rebaseFolder(current) { return .compose(folder: rebased, id: id) }
+                    return route
                 default:
                     return route
                 }
             }
         }
         selectedNotePaths = Set(selectedNotePaths.map { p in
-            p.hasPrefix(prefix) ? (newFolder + String(p.dropFirst(oldFolder.count))) : p
+            PathPolicy.isInsideFolder(p, folder: oldFolder) ? PathPolicy.rebasePath(p, from: oldFolder, to: newFolder) : p
         })
     }
 
@@ -2391,22 +2434,42 @@ final class AppModel {
     /// When `BlackHoleFeature.isEnabled`, plays the Metal black-hole / path-smear first, then deletes.
     /// Intensity defaults from the count (light for 1, full for ≥ 2); pass `.full` for a folder wipe.
     func requestDelete(paths: [String], intensity: BlackHoleIntensity? = nil) async {
-        let unique = Self.uniquePaths(paths)
+        var unique = Self.uniquePaths(paths)
         guard !unique.isEmpty, let s = session else { return }
+        // Flush any open editor being deleted before snapshotting, then mark it deleted so `.onDisappear -> finish()`
+        // never resurrects unsaved edits or triggers a premature background sync during the Undo window.
+        if let editor = openEditor, let openPath = editor.path,
+           let matchIndex = unique.firstIndex(where: { PathPolicy.sameLocation($0, openPath) }) {
+            await editor.saveNow(self)
+            if let latestPath = editor.path {
+                unique[matchIndex] = latestPath
+            }
+            editor.discardForDelete()
+            if openEditor === editor {
+                openEditor = nil
+                activeEditorPath = nil
+            }
+        }
         // A second delete while Undo is up ends the previous offer (notes already gone).
         undoDismissTask?.cancel()
         undoDismissTask = nil
+        blackHoleDeletedPlaceholders = []
         if case .undo = blackHole { blackHole = nil }
 
         var snaps: [DeletedNoteSnapshot] = []
         for path in unique {
-            let body: String = await Task.detached {
-                (try? s.store.files.readText(path)) ?? ""
+            let body: String? = await Task.detached {
+                try? s.store.read(path)
             }.value
+            guard let body else {
+                log.error("delete snapshot read failed")
+                continue
+            }
             snaps.append(DeletedNoteSnapshot(path: path, text: body))
         }
         // The session ended while the notes were read (Sign out and wipe): nothing of it is kept or offered back.
         guard session === s else { return }
+        guard !snaps.isEmpty else { return }
 
         blackHoleSnapshots = snaps
         blackHoleIntensity = intensity ?? BlackHoleIntensity.forPathCount(snaps.count)
@@ -2437,30 +2500,35 @@ final class AppModel {
     func requestDeleteFolder(path folder: String) async {
         guard let s = session else { return }
         let paths = await notePaths(underFolder: folder)
-        let prefix = folder + "/"
         if let r = router {
-            if case let .folder(current)? = r.content, sameBytes(current, folder) || current.hasPrefix(prefix) {
+            if case let .folder(current)? = r.content,
+               PathPolicy.sameLocation(current, folder) || PathPolicy.isInsideFolder(current, folder: folder) {
                 r.content = nil
                 r.detail = nil
             }
             r.path.removeAll { route in
                 switch route {
                 case let .folder(current):
-                    return sameBytes(current, folder) || current.hasPrefix(prefix)
+                    return PathPolicy.sameLocation(current, folder) || PathPolicy.isInsideFolder(current, folder: folder)
                 case let .note(notePath):
-                    return notePath.hasPrefix(prefix)
+                    return PathPolicy.isInsideFolder(notePath, folder: folder)
+                case let .compose(folder: current?, _):
+                    return PathPolicy.sameLocation(current, folder) || PathPolicy.isInsideFolder(current, folder: folder)
                 default:
                     return false
                 }
             }
         }
-        selectedNotePaths = selectedNotePaths.filter { !$0.hasPrefix(prefix) }
+        selectedNotePaths = selectedNotePaths.filter { !PathPolicy.isInsideFolder($0, folder: folder) }
         if !paths.isEmpty {
             await requestDelete(paths: paths, intensity: .full)
         }
-        await Task.detached {
-            try? s.store.removeEmptyOrPlaceholderFolder(folder)
+        let removedPlaceholders: [String] = await Task.detached {
+            (try? s.store.removeEmptyOrPlaceholderFolder(folder)) ?? []
         }.value
+        if !paths.isEmpty, session === s, case .undo = blackHole {
+            blackHoleDeletedPlaceholders = removedPlaceholders
+        }
         await noteSaved()
         if paths.isEmpty {
             syncImmediatelyIfReady()
@@ -2471,8 +2539,7 @@ final class AppModel {
     func notePaths(underFolder folder: String) async -> [String] {
         guard let s = session else { return [] }
         let all = await s.store.index.notes(inFolder: nil)
-        let prefix = folder + "/"
-        return all.map(\.path).filter { $0.hasPrefix(prefix) }
+        return all.map(\.path).filter { PathPolicy.isInsideFolder($0, folder: folder) }
     }
 
     func blackHoleAnimationDidFinish() async {
@@ -2481,6 +2548,7 @@ final class AppModel {
         guard let s = session else {
             blackHole = nil
             blackHoleSnapshots = []
+            blackHoleDeletedPlaceholders = []
             return
         }
         for snap in snaps {
@@ -2500,14 +2568,23 @@ final class AppModel {
         undoDismissTask?.cancel()
         undoDismissTask = nil
         let snaps = blackHoleSnapshots
+        let placeholders = blackHoleDeletedPlaceholders
         blackHole = nil
         blackHoleSnapshots = []
-        guard let s = session, !snaps.isEmpty else { return }
+        blackHoleDeletedPlaceholders = []
+        guard let s = session, !snaps.isEmpty || !placeholders.isEmpty else { return }
         for snap in snaps {
             do {
-                try await Task.detached { _ = try s.store.save(path: snap.path, text: snap.text) }.value
+                try await Task.detached { _ = try s.store.restoreDeleted(path: snap.path, text: snap.text) }.value
             } catch {
                 log.error("undo delete failed")
+            }
+        }
+        for placeholder in placeholders {
+            do {
+                try await Task.detached { _ = try s.store.restoreDeleted(path: placeholder, text: FolderPlaceholder.text) }.value
+            } catch {
+                log.error("undo placeholder restore failed")
             }
         }
         await noteSaved()
@@ -2519,6 +2596,7 @@ final class AppModel {
         undoDismissTask = nil
         blackHole = nil
         blackHoleSnapshots = []
+        blackHoleDeletedPlaceholders = []
         syncImmediatelyIfReady()
     }
 
@@ -2530,6 +2608,7 @@ final class AppModel {
             if case .undo = self.blackHole {
                 self.blackHole = nil
                 self.blackHoleSnapshots = []
+                self.blackHoleDeletedPlaceholders = []
                 self.syncImmediatelyIfReady()
             }
         }

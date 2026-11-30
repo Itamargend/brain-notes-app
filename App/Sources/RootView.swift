@@ -33,8 +33,14 @@ struct RootView: View {
                         ProgressView().accessibilityIdentifier("loading")
                     } else if router.usesStack {
                         StackRoot()
+                            .overlay {
+                                if app.showSignIn || app.webSession.isPresenting { PrivacyCover() }
+                            }
                     } else {
                         SplitRoot()
+                            .overlay {
+                                if app.showSignIn || app.webSession.isPresenting { PrivacyCover() }
+                            }
                     }
                 }
             }
@@ -53,6 +59,7 @@ struct RootView: View {
             #if os(macOS)
             .frame(minWidth: 480, minHeight: 560)
             #endif
+            .sheetPrivacyCover()
         }
         .overlay {
             BlackHoleOverlay()

@@ -156,10 +156,16 @@ struct TablePreview: View {
     var onTapCell: (GridCell) -> Void = { _ in }
 
     var body: some View {
-        // Wider than the note scrolls sideways, as in the editor.
-        ViewThatFits(in: .horizontal) {
-            grid
-            ScrollView(.horizontal, showsIndicators: false) { grid.frame(minWidth: 0) }
+        if table.fitsInInteractiveGrid {
+            // Wider than the note scrolls sideways, as in the editor.
+            ViewThatFits(in: .horizontal) {
+                grid
+                ScrollView(.horizontal, showsIndicators: false) { grid.frame(minWidth: 0) }
+            }
+        } else {
+            Text(table.markdown)
+                .font(.system(.body, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -311,6 +317,7 @@ struct MarkdownTextView: UIViewRepresentable {
         /// can't follow them: bold and heading fonts made from a text style's font lose that style.
         private nonisolated(unsafe) var textSizeObservers: [NSObjectProtocol] = []
         private nonisolated(unsafe) var keyboardObserver: NSObjectProtocol?
+        private nonisolated(unsafe) var resignActiveObserver: NSObjectProtocol?
 
         /// An edit of `apply` is running: what it does to the selection is on purpose.
         private var applyingEdit = false
@@ -326,6 +333,7 @@ struct MarkdownTextView: UIViewRepresentable {
             if let voiceOverObserver { NotificationCenter.default.removeObserver(voiceOverObserver) }
             for observer in textSizeObservers { NotificationCenter.default.removeObserver(observer) }
             if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
+            if let resignActiveObserver { NotificationCenter.default.removeObserver(resignActiveObserver) }
         }
 
         /// The note runs on under the keyboard and its bar, for their glass to show it through (`NoteScreen`). This is the
@@ -403,6 +411,11 @@ struct MarkdownTextView: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let self, let view, let frame else { return }
                     self.keyboardMoved(to: frame, in: view)
+                }
+            }
+            resignActiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak view] _ in
+                MainActor.assumeIsolated {
+                    view?.findInteraction?.dismissFindNavigator()
                 }
             }
             // With VoiceOver a checkbox has no glyph to find, so ticking is an action on the line.
@@ -497,7 +510,7 @@ struct MarkdownTextView: UIViewRepresentable {
                 let text = view.text ?? ""
                 let ns = text as NSString
                 let sel = view.selectedRange
-                active = MarkdownEdits.activeFormat(in: text, selection: sel)
+                active = MarkdownEdits.activeFormat(in: text, selection: sel, fences: preview?.context.fences)
                 hasSelection = sel.length > 0
                 if sel.length > 0, NSMaxRange(sel) <= ns.length {
                     selectedSnippet = ns.substring(with: sel)
@@ -567,7 +580,7 @@ struct MarkdownTextView: UIViewRepresentable {
                 return
             }
             guard textView.markedTextRange == nil,
-                  let match = MarkdownEdits.activeFormat(in: textView.text, selection: NSRange(location: range.location, length: 0)).link else { return }
+                  let match = MarkdownEdits.activeFormat(in: textView.text, selection: NSRange(location: range.location, length: 0), fences: preview?.context.fences).link else { return }
             let edit = MarkdownEdits.removeLink(match, in: textView.text)
             guard let safe = TableEdits.safeguarding(edit, in: textView.text, spans: tables?.kitSpans ?? []) else { return }
             apply(safe, in: textView)
@@ -695,7 +708,7 @@ struct MarkdownTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard let match = MarkdownEdits.activeFormat(in: textView.text, selection: range).link else {
+            guard let match = MarkdownEdits.activeFormat(in: textView.text, selection: range, fences: preview?.context.fences).link else {
                 return UIMenu(children: suggestedActions)
             }
             let open = UIAction(title: "Open Link", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
@@ -1204,7 +1217,7 @@ struct MarkdownTextView: NSViewRepresentable {
                 let text = view.string
                 let ns = text as NSString
                 let sel = view.selectedRange()
-                let active = MarkdownEdits.activeFormat(in: text, selection: sel)
+                let active = MarkdownEdits.activeFormat(in: text, selection: sel, fences: preview?.context.fences)
                 bridge.activeFormat = active
                 if let h = active.highlight { bridge.selectedHighlightColor = h }
                 if sel.length > 0, NSMaxRange(sel) <= ns.length {
@@ -1248,7 +1261,7 @@ struct MarkdownTextView: NSViewRepresentable {
                 return
             }
             guard !view.hasMarkedText(),
-                  let match = MarkdownEdits.activeFormat(in: view.string, selection: NSRange(location: range.location, length: 0)).link else { return }
+                  let match = MarkdownEdits.activeFormat(in: view.string, selection: NSRange(location: range.location, length: 0), fences: preview?.context.fences).link else { return }
             let edit = MarkdownEdits.removeLink(match, in: view.string)
             guard let safe = TableEdits.safeguarding(edit, in: view.string, spans: tables?.kitSpans ?? []) else { return }
             apply(safe, in: view)

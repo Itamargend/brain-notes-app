@@ -26,21 +26,25 @@ public enum GitHubSession {
     private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
-            Self.allowed(request)
+            Self.allowed(request, original: task.originalRequest)
         }
 
         #if !canImport(Darwin)
         // swift-corelibs-foundation asks through the completion handler form only.
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(Self.allowed(request))
+            completionHandler(Self.allowed(request, original: task.originalRequest))
         }
         #endif
 
-        private static func allowed(_ request: URLRequest) -> URLRequest? {
-            guard request.httpMethod == "GET",
+        private static func allowed(_ request: URLRequest, original: URLRequest?) -> URLRequest? {
+            guard original?.url?.host == "api.github.com",
+                  original?.url?.path.contains("/tarball/") == true,
+                  request.httpMethod == "GET",
                   request.url?.scheme == "https",
+                  request.url?.port == nil,
                   request.url?.user == nil,
+                  request.url?.password == nil,
                   let host = request.url?.host,
                   host == "codeload.github.com" else { return nil }
             var next = request

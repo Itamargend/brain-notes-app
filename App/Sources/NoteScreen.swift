@@ -28,7 +28,7 @@ struct MarkdownNoteDocument: Transferable {
 @MainActor @Observable
 final class NoteEditorModel {
     private(set) var path: String?
-    let newNoteFolder: String?
+    private(set) var newNoteFolder: String?
     /// Frontmatter is never shown in the body editor; it is put back in front of the body on every save.
     private(set) var prefix = ""
     private(set) var body = ""
@@ -42,6 +42,9 @@ final class NoteEditorModel {
     private(set) var loaded = false
     /// The last save failed (disk full). The text stays on screen and the next save tries again.
     private(set) var saveFailed = false
+    /// Set right before deleting this open note so `.onDisappear -> finish()` never resurrects unsaved text
+    /// or triggers a premature background sync during the 5-second Undo window.
+    private(set) var isDeleted = false
     private var pending: Task<Void, Never>?
     /// The save running now. A new save waits for it: two saves running together could finish out of
     /// order and leave older text on disk, or create a new note twice.
@@ -165,8 +168,17 @@ final class NoteEditorModel {
         }
     }
 
+    /// Marks this open editor deleted so unmounting never writes stale text back on top of the deletion or fires `leftNote`.
+    func discardForDelete() {
+        pending?.cancel()
+        pending = nil
+        hasUnsaved = false
+        isDeleted = true
+    }
+
     /// Leaving the note: everything typed is saved first.
     func finish(_ app: AppModel) async {
+        guard !isDeleted else { return }
         await saveNow(app)
         // A new note left empty never existed; an emptied existing note stays as it is.
         app.leftNote()
@@ -196,6 +208,16 @@ final class NoteEditorModel {
 
     func moved(to newPath: String) {
         path = newPath
+    }
+
+    func folderRelocated(from oldFolder: String, to newFolder: String) {
+        if let folder = newNoteFolder {
+            if PathPolicy.sameLocation(folder, oldFolder) {
+                newNoteFolder = newFolder
+            } else if PathPolicy.isInsideFolder(folder, folder: oldFolder) {
+                newNoteFolder = PathPolicy.rebasePath(folder, from: oldFolder, to: newFolder)
+            }
+        }
     }
 }
 
@@ -238,7 +260,9 @@ struct NoteScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             saveProblem
+            #if DEBUG
             if LaunchOptions.current.isEditorSpike { StyleTimingLine() }
+            #endif
             if let path = model.path { NoteBanner(path: path) }
             if !model.loaded {
                 // Never an empty editor over a note that hasn't loaded: typing there would replace it.
@@ -277,6 +301,7 @@ struct NoteScreen: View {
             .presentationDragIndicator(.hidden)
             .presentationCornerRadius(32)
             .preferredColorScheme(.dark)
+            .sheetPrivacyCover()
             .onDisappear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     bridge.restoreKeyboardIfNeeded?()
@@ -306,6 +331,7 @@ struct NoteScreen: View {
                 }
             }
             #endif
+            .sheetPrivacyCover()
         }
         .sheet(isPresented: $showingMoveSheet) {
             if let path = model.path {
@@ -317,6 +343,7 @@ struct NoteScreen: View {
                 #if os(iOS)
                 .preferredColorScheme(.dark)
                 #endif
+                .sheetPrivacyCover()
             }
         }
         .toolbar { toolbar }
@@ -767,8 +794,8 @@ struct MoveNoteSheet: View {
             List {
                 Section("Choose a Folder") {
                     ForEach(destinations) { option in
-                        let isCurrent = sameBytes(option.path, currentFolder) ||
-                            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder))
+                        let isCurrent = noteCount == 1 && (PathPolicy.sameLocation(option.path, currentFolder) ||
+                            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder)))
                         Button {
                             guard !isCurrent, !isMoving else { return }
                             isMoving = true

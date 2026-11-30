@@ -78,6 +78,7 @@ private struct NoteContextSheetsModifier: ViewModifier {
                     #if os(iOS)
                     .preferredColorScheme(.dark)
                     #endif
+                    .sheetPrivacyCover()
                 }
             }
             #if os(iOS)
@@ -241,6 +242,7 @@ struct NoteListView: View {
                 #if os(iOS)
                 .preferredColorScheme(.dark)
                 #endif
+                .sheetPrivacyCover()
             }
         }
         .environment(\.bnRequestMoveNote, { path in movingNotePath = path })
@@ -913,7 +915,7 @@ private struct NoteMoveSubmenuItems: View {
 
     var body: some View {
         ForEach(nodes) { folderNode in
-            let isCurrent = currentFolder.map { sameBytes($0, folderNode.path) } ?? false
+            let isCurrent = currentFolder.map { PathPolicy.sameLocation($0, folderNode.path) } ?? false
             if folderNode.children.isEmpty {
                 Button {
                     onSelect(folderNode.path)

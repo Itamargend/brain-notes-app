@@ -747,11 +747,11 @@ public enum MarkdownEdits {
     }
 
     /// Inspects active block & inline formatting at `selection` to drive the `Aa` popover checkmarks and pills.
-    public static func activeFormat(in text: String, selection: NSRange) -> ActiveFormat {
+    public static func activeFormat(in text: String, selection: NSRange, fences: FencedCode? = nil) -> ActiveFormat {
         let ns = text as NSString
         guard ns.length > 0 else { return ActiveFormat() }
         let selection = clamped(selection, in: ns)
-        let fences = FencedCode(text: ns)
+        let fences = fences ?? FencedCode(text: ns)
         let role = fences.role(ofParagraphAt: selection.location)
         let mono = fences.isMonostyled(at: selection.location)
         if role != .none, !mono {

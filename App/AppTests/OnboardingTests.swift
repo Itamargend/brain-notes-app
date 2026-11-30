@@ -660,7 +660,15 @@ final class OnboardingTests: XCTestCase {
         XCTAssertNil(app.session)
         XCTAssertTrue(app.canReopenGitHubForInitialGrant, "Open GitHub works while waiting")
 
+        // Unchanged callback alone never auto-connects without user confirmation (`SEC-1`), landing safely on the picker.
         app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
+        await waitUntil("unchanged return lands on picker") { app.phase == .needsRepoSelection }
+        XCTAssertFalse(app.isAwaitingInitialGitHubGrant)
+        guard case let .loaded(initialList) = app.discoveryState,
+              let firstPrivate = initialList.privateRepositories.first else {
+            return XCTFail("expected granted private repo in picker")
+        }
+        await app.selectRepository(firstPrivate)
         await waitUntil("the notes") { app.phase == .ready }
         XCTAssertFalse(app.showsOnboarding, "straight into the notes, no You're all set")
         XCTAssertEqual(app.session?.repo.slug, "alice/private-notes")
@@ -1320,10 +1328,11 @@ final class OnboardingTests: XCTestCase {
 
         // Also verify BrainSession.openVerified shares BrainAccount's single TokenManager on fresh selection.
         await app.signOutAndWipe()
+        env.transport.setRepositories([])
+        await app.signedIn(pair: TokenPair(access: "fresh-access"))
         env.transport.setRepositories([
             .init(repoId: 7070, owner: "alice", name: "fresh-notes", defaultBranch: "main", isPrivate: true)
         ])
-        await app.signedIn(pair: TokenPair(access: "fresh-access"))
         app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
         await waitUntil("fresh verified session opened") { app.phase == .ready }
         let verifiedSession = try XCTUnwrap(app.session)
@@ -1477,13 +1486,21 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(app.phase, .needsSignIn)
         XCTAssertTrue(env.transport.requests.isEmpty)
 
-        // Sign in opens initial access sheet; spoofed installation_id query is untrusted and rechecks /user + /user/installations.
+        // Sign in opens initial access sheet; spoofed installation_id query is untrusted, rechecks /user + /user/installations,
+        // and never auto-connects an unchanged grant (`SEC-1`).
         await app.signedIn(pair: TokenPair(access: "test-access"))
         XCTAssertTrue(app.isInstallSheetActive)
         let userCallsBeforeReturn = env.transport.requests.filter { $0.hasSuffix("/user") }.count
         app.handleOpenURL(spoofedSetupURL)
-        await waitUntil("single private repo auto-connected after recheck") { app.phase == .ready }
+        await waitUntil("unchanged callback lands safely on picker after recheck") { app.phase == .needsRepoSelection }
         XCTAssertGreaterThan(env.transport.requests.filter { $0.hasSuffix("/user") }.count, userCallsBeforeReturn, "rechecked GET /user")
+        XCTAssertNil(app.session, "spoofed callback with unchanged grant never auto-connects")
+        guard case let .loaded(loadedList) = app.discoveryState,
+              let confirmed = loadedList.privateRepositories.first else {
+            return XCTFail("expected loaded repo list")
+        }
+        await app.selectRepository(confirmed)
+        await waitUntil("single private repo connected after explicit confirmation") { app.phase == .ready }
         XCTAssertEqual(app.session?.selection?.installationId, 77, "never trusted spoofed installation_id=999999")
 
         // Ignored in .ready when no install sheet is active.
@@ -2845,12 +2862,21 @@ final class SignInFlowTests: XCTestCase {
         XCTAssertTrue(sheets.stopped.contains(count - 1), "the earlier window was closed")
         XCTAssertTrue(app.isAwaitingInitialGitHubGrant)
 
-        // The person closes it: one private repository, not All, not truncated → the notes, directly.
+        // The person closes it without changing the grant: wait ends cleanly on the picker for explicit confirmation (`SEC-1`).
         sheets.sheets.last?.finish(nil)
+        await waitUntil("picker ready after unchanged close") { app.phase == .needsRepoSelection }
+        XCTAssertFalse(app.isAwaitingInitialGitHubGrant)
+        XCTAssertNil(app.session, "unchanged close never auto-connects silently")
+        XCTAssertFalse(app.canReopenGitHubForInitialGrant)
+        guard case let .loaded(list) = app.discoveryState,
+              let repo = list.privateRepositories.first else {
+            return XCTFail("expected granted private repo listed")
+        }
+        XCTAssertEqual(repo.slug, "alice/private-notes")
+        await app.selectRepository(repo)
         await waitUntil("the notes") { app.phase == .ready }
         XCTAssertFalse(app.showsOnboarding)
         XCTAssertEqual(app.session?.repo.slug, "alice/private-notes")
-        XCTAssertFalse(app.canReopenGitHubForInitialGrant)
     }
 
     /// Cancel while waiting on GitHub is never disabled, and it is a clean way back to Connect: the page closes, the
@@ -2907,7 +2933,8 @@ final class SignInFlowTests: XCTestCase {
         XCTAssertTrue(sheets.sheets.isEmpty, "GitHub was never opened for a cancelled sign-in")
     }
 
-    /// A browser that could not start (its completion may never come) ends like a closed one, never a wait that can't end.
+    /// A browser that could not start (its completion may never come) ends like a closed one, never a wait that can't end,
+    /// and never auto-connects a repository the user did not confirm (`SEC-1`).
     func testABrowserThatCannotOpenDoesNotLeaveTheWaitStuck() async throws {
         let failing = InAppWebSession { _, _, onFinish in
             InAppWebSession.reportFailedStart(onFinish)
@@ -2917,8 +2944,35 @@ final class SignInFlowTests: XCTestCase {
         let app = try await launch()
         await app.signedIn(pair: TokenPair(access: "test-access"), verifiedUser: GitHubAccount(id: 1, login: "alice"))
         await waitUntil("the wait ended") { !app.isAwaitingInitialGitHubGrant }
-        await waitUntil("the one granted private repository opened") { app.phase == .ready }
-        XCTAssertFalse(app.showsOnboarding)
+        await waitUntil("lands on picker instead of auto-connecting silently") { app.phase == .needsRepoSelection }
+        XCTAssertNil(app.session)
+    }
+
+    /// SEC-1: During Settings -> Change notes, if GitHub already lists only a different repo before the sheet opens,
+    /// cancelling the sheet or receiving a spoofed `brainnotes://setup` callback (`didChange == false`) must NEVER wipe
+    /// the current session or auto-switch repositories.
+    func testSwitchFromSessionNeverWipesOrAutoSwitchesWhenGrantDidNotChange() async throws {
+        let sheets = FakeSheets()
+        env = try OnboardingEnvironment(signedIn: true, webSession: sheets.makeSession())
+        let app = try await launch()
+        let oldSession = try XCTUnwrap(app.session)
+        let oldRoot = oldSession.store.root
+        try oldSession.store.save(path: "draft.md", text: "# Unsynced Draft\n")
+
+        // Before clicking Change notes, GitHub's grant already points solely at a different private repo (5151).
+        env.transport.setRepositories([
+            .init(repoId: 5151, owner: "alice", name: "other-brain", defaultBranch: "main", isPrivate: true)
+        ])
+        await app.changeNotesRepository()
+        XCTAssertTrue(app.isSwitchingRepositories)
+
+        // User hits Cancel (or a local app fires `brainnotes://setup`) with NO grant change while the sheet was open.
+        sheets.sheets.last?.finish(try XCTUnwrap(URL(string: "brainnotes://setup")))
+        await waitUntil("switch finished") { !app.isSwitchingRepositories }
+        XCTAssertTrue(app.session === oldSession, "must not auto-switch on unchanged grant")
+        XCTAssertEqual(app.session?.repo.repoId, 4242)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldRoot.path), "local copy and draft must remain untouched")
+        XCTAssertEqual(try oldSession.store.read("draft.md"), "# Unsynced Draft\n")
     }
 
     func testUseADifferentAccountForgetsTheSignInAndOpensPrivatelyFromThenOn() async throws {
@@ -3306,6 +3360,9 @@ final class PrivacyCoverTests: XCTestCase {
         // Repeated unfocused signals keep it covered; focus back clears at once.
         focus.update(unfocused: true)
         XCTAssertTrue(focus.settledUnfocused)
+        // Focus back clears at once, and immediate app resignation covers with 0ms delay (`PRIV-1`).
+        focus.update(unfocused: true, immediate: true)
+        XCTAssertTrue(focus.settledUnfocused, "switching apps covers immediately without waiting for settleDelay")
         focus.update(unfocused: false)
         XCTAssertFalse(focus.settledUnfocused, "focus back removes the cover with no delay")
     }

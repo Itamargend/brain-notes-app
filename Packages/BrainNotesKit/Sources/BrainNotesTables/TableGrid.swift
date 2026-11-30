@@ -3,11 +3,23 @@
 // here is built on `MarkdownTable`'s own edits, so a well-formed table still changes one line for one cell.
 
 extension MarkdownTable {
+    /// Interactive grid bounds so a giant or ragged Markdown table stays as readable raw text instead of exhausting memory.
+    public static let maxGridRows = 250
+    public static let maxGridColumns = 40
+    public static let maxGridCells = 2_000
+
     /// The header row and the body rows.
     public var gridRowCount: Int { rows.count + 1 }
 
     /// The header's columns, and more if a body row has more cells than that.
     public var gridColumnCount: Int { rows.reduce(columnCount) { max($0, $1.cells.count) } }
+
+    /// True when the table's rendered `gridRowCount × gridColumnCount` grid fits within safe main-thread UI budgets.
+    public var fitsInInteractiveGrid: Bool {
+        let r = gridRowCount
+        let c = gridColumnCount
+        return r > 0 && c > 0 && r <= Self.maxGridRows && c <= Self.maxGridColumns && r <= Self.maxGridCells / c
+    }
 
     /// Every row has exactly one cell per column of the header.
     public var isRectangular: Bool { rows.allSatisfy { $0.cells.count == columnCount } }

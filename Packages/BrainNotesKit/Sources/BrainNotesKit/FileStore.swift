@@ -48,10 +48,12 @@ public struct FileStore: Sendable {
         try? url.setResourceValues(values)
     }
 
-    /// File URL for a repo path. Paths are validated: no "..", no absolute, no empty segments.
+    /// File URL for a repo path. Paths are validated: no "..", no absolute, no empty segments, no NUL bytes.
     public func url(for path: String) throws -> URL {
         let segs = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !segs.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+        guard !path.isEmpty,
+              !path.utf8.contains(0),
+              !segs.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
             throw FileStoreError.invalidPath
         }
         return filesRoot.appendingPathComponent(path, isDirectory: false)

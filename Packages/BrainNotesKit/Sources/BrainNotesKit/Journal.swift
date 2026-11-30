@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-public enum OpKind: String, Sendable, Codable { case edit, create, delete }
+public enum OpKind: String, Sendable, Codable { case edit, create, delete, move }
 
 /// One pending change. There is at most one op per path: repeated saves update the op in place
 /// and bump `rev`, so a push in flight can tell whether the note changed under it.
@@ -21,6 +21,8 @@ public struct OutboxOp: Sendable, Equatable {
     /// Taken out of pushes until the note is edited again (rejected by GitHub or the planner).
     public var parked: Bool
     public var inFlight: Bool
+    /// For `.move`: the exact path on GitHub this note moved away from. Pushed atomically with `path`.
+    public var movedFrom: String?
 }
 
 public struct FileRow: Sendable, Equatable {
@@ -37,11 +39,15 @@ public struct FileRow: Sendable, Equatable {
     public var local: Bool
     /// GitHub renamed this dirty note to this path.
     public var renameTo: String?
+    /// True once a note's filename is intentionally fixed (moved, duplicated, or restored), so edits never auto-rename it.
+    public var lockName: Bool
 
     public init(path: String, blobSha: String?, dirty: Bool = false, baseText: String? = nil, modified: Date? = nil,
-                diskSize: Int64? = nil, diskMtime: Double? = nil, local: Bool = true, renameTo: String? = nil) {
+                diskSize: Int64? = nil, diskMtime: Double? = nil, local: Bool = true, renameTo: String? = nil,
+                lockName: Bool = false) {
         self.path = path; self.blobSha = blobSha; self.dirty = dirty; self.baseText = baseText; self.modified = modified
         self.diskSize = diskSize; self.diskMtime = diskMtime; self.local = local; self.renameTo = renameTo
+        self.lockName = lockName
     }
 }
 
@@ -142,6 +148,14 @@ public final class Journal: @unchecked Sendable {
                 t.column("plan_json", .blob).notNull()
             }
         }
+        m.registerMigration("v2") { db in
+            try db.alter(table: "outbox") { t in
+                t.add(column: "moved_from", .text)
+            }
+            try db.alter(table: "files") { t in
+                t.add(column: "lock_name", .boolean).notNull().defaults(to: false)
+            }
+        }
         try m.migrate(queue)
     }
 
@@ -189,6 +203,36 @@ public final class Journal: @unchecked Sendable {
         static let swapping = "swapping"
         /// Set to "1" when first sync verified an empty (0-commit) remote repository; cleared once a commit exists.
         static let emptyRemote = "empty_remote"
+        /// JSON array of folder paths on GitHub known to hold non-syncable files (images, PDFs, dotfiles).
+        static let nonSyncableFolders = "non_syncable_folders"
+    }
+
+    public func nonSyncableFolders() -> [String] {
+        guard let raw = meta(Key.nonSyncableFolders),
+              let data = raw.data(using: .utf8),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    static func nonSyncableFolders(_ db: Database) throws -> [String] {
+        guard let raw = try meta(db, Key.nonSyncableFolders),
+              let data = raw.data(using: .utf8),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    static func setNonSyncableFolders(_ db: Database, _ folders: [String]) throws {
+        let unique = Array(Set(folders.filter { !$0.isEmpty })).sorted()
+        if unique.isEmpty {
+            try setMeta(db, Key.nonSyncableFolders, nil)
+        } else {
+            let data = try JSONEncoder().encode(unique)
+            try setMeta(db, Key.nonSyncableFolders, String(decoding: data, as: UTF8.self))
+        }
     }
 
     // MARK: files
@@ -196,7 +240,8 @@ public final class Journal: @unchecked Sendable {
     static func fileRow(_ r: Row) -> FileRow {
         FileRow(path: r["path"], blobSha: r["blob_sha"], dirty: r["dirty"], baseText: r["base_text"],
                 modified: (r["modified"] as Double?).map { Date(timeIntervalSince1970: $0) },
-                diskSize: r["disk_size"], diskMtime: r["disk_mtime"], local: r["local"], renameTo: r["rename_to"])
+                diskSize: r["disk_size"], diskMtime: r["disk_mtime"], local: r["local"], renameTo: r["rename_to"],
+                lockName: (r["lock_name"] as Bool?) ?? false)
     }
 
     static func file(_ db: Database, _ path: String) throws -> FileRow? {
@@ -205,17 +250,44 @@ public final class Journal: @unchecked Sendable {
 
     static func putFile(_ db: Database, _ f: FileRow) throws {
         try db.execute(sql: """
-            INSERT INTO files(path, blob_sha, dirty, base_text, modified, disk_size, disk_mtime, local, rename_to)
-            VALUES(?,?,?,?,?,?,?,?,?)
+            INSERT INTO files(path, blob_sha, dirty, base_text, modified, disk_size, disk_mtime, local, rename_to, lock_name)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET blob_sha=excluded.blob_sha, dirty=excluded.dirty, base_text=excluded.base_text,
               modified=excluded.modified, disk_size=excluded.disk_size, disk_mtime=excluded.disk_mtime,
-              local=excluded.local, rename_to=excluded.rename_to
+              local=excluded.local, rename_to=excluded.rename_to, lock_name=excluded.lock_name
             """, arguments: [f.path, f.blobSha, f.dirty, f.baseText, f.modified?.timeIntervalSince1970,
-                             f.diskSize, f.diskMtime, f.local, f.renameTo])
+                             f.diskSize, f.diskMtime, f.local, f.renameTo, f.lockName])
     }
 
     static func removeFile(_ db: Database, _ path: String) throws {
         try db.execute(sql: "DELETE FROM files WHERE path = ?", arguments: [path])
+    }
+
+    /// Paths currently live in the repo (excluding pending deletes and non-local shadow rows kept for pending `.move` ops).
+    static func activeFilePaths(_ db: Database) throws -> [String] {
+        try String.fetchAll(
+            db,
+            sql: """
+                SELECT f.path FROM files f
+                LEFT JOIN outbox o ON o.path = f.path
+                WHERE (o.kind IS NULL OR o.kind != ?)
+                  AND f.path NOT IN (SELECT moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL)
+                """,
+            arguments: [OpKind.delete.rawValue, OpKind.move.rawValue]
+        )
+    }
+
+    static func activeFileRows(_ db: Database) throws -> [FileRow] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT f.* FROM files f
+                LEFT JOIN outbox o ON o.path = f.path
+                WHERE (o.kind IS NULL OR o.kind != ?)
+                  AND f.path NOT IN (SELECT moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL)
+                """,
+            arguments: [OpKind.delete.rawValue, OpKind.move.rawValue]
+        ).map(fileRow)
     }
 
     public func file(_ path: String) -> FileRow? {
@@ -235,7 +307,7 @@ public final class Journal: @unchecked Sendable {
         guard let kind = OpKind(rawValue: r["kind"]) else { return nil }
         return OutboxOp(seq: r["seq"], opId: r["op_id"], opTime: r["op_time"], kind: kind, path: r["path"],
                         contentHash: r["content_hash"], content: r["content"], rev: r["rev"],
-                        parked: r["parked"], inFlight: r["in_flight"])
+                        parked: r["parked"], inFlight: r["in_flight"], movedFrom: r["moved_from"])
     }
 
     static func op(_ db: Database, path: String) throws -> OutboxOp? {
@@ -270,14 +342,17 @@ public final class Journal: @unchecked Sendable {
     }
 
     /// Add or update the op for a path, all in the caller's transaction.
-    static func upsertOp(_ db: Database, path: String, kind: OpKind, content: String?, newId: String, time: String) throws {
+    static func upsertOp(_ db: Database, path: String, kind: OpKind, content: String?, newId: String, time: String,
+                         movedFrom: String? = nil) throws {
         let hash = content.map(contentHash)
-        if try op(db, path: path) != nil {
-            try db.execute(sql: "UPDATE outbox SET kind = ?, content = ?, content_hash = ?, rev = rev + 1, parked = 0 WHERE path = ?",
-                           arguments: [kind.rawValue, content, hash, path])
+        if let existing = try op(db, path: path) {
+            let nextMovedFrom: String? = (kind == .move) ? (movedFrom ?? existing.movedFrom) : nil
+            try db.execute(sql: "UPDATE outbox SET kind = ?, content = ?, content_hash = ?, moved_from = ?, rev = rev + 1, parked = 0 WHERE path = ?",
+                           arguments: [kind.rawValue, content, hash, nextMovedFrom, path])
         } else {
-            try db.execute(sql: "INSERT INTO outbox(op_id, op_time, kind, path, content_hash, content) VALUES(?,?,?,?,?,?)",
-                           arguments: [newId, time, kind.rawValue, path, hash, content])
+            let nextMovedFrom: String? = (kind == .move) ? movedFrom : nil
+            try db.execute(sql: "INSERT INTO outbox(op_id, op_time, kind, path, content_hash, content, moved_from) VALUES(?,?,?,?,?,?,?)",
+                           arguments: [newId, time, kind.rawValue, path, hash, content, nextMovedFrom])
         }
     }
 

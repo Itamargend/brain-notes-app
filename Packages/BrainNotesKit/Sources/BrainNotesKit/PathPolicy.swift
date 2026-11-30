@@ -43,6 +43,22 @@ public enum PathPolicy {
     /// `folder` is the inbox in any spelling (`_inbox`, `_Inbox`, `_INBOX`).
     public static func isInbox(_ folder: String) -> Bool { sameBytes(foldKey(folder), foldKey(inboxFolder)) }
 
+    /// True when two paths or folder names represent the same location under case and NFC/NFD folding.
+    public static func sameLocation(_ a: String, _ b: String) -> Bool {
+        sameBytes(foldKey(a), foldKey(b))
+    }
+
+    /// True when `path` is inside `folder` (case- and normalization-insensitive).
+    public static func isInsideFolder(_ path: String, folder: String) -> Bool {
+        guard !folder.isEmpty else { return false }
+        return MovePaths.hasPrefix(foldKey(path), foldKey(folder) + "/")
+    }
+
+    /// Replaces the leading `oldFolder` segments of `path` with `newFolder` (safe across NFC/NFD differences).
+    public static func rebasePath(_ path: String, from oldFolder: String, to newFolder: String) -> String {
+        MovePaths.rebaseSegments(path, from: oldFolder, to: newFolder)
+    }
+
     /// `path` is in the inbox, or in a folder under it, whatever the inbox's spelling. Root files are not.
     public static func isInInbox(_ path: String) -> Bool {
         guard let slash = path.utf8.firstIndex(of: UInt8(ascii: "/")) else { return false }
@@ -128,11 +144,12 @@ public enum PathPolicy {
 public enum SecretScan {
     private static let patterns: [(String, NSRegularExpression)] = {
         let defs: [(String, String)] = [
-            ("github-token", #"\bgh[pousr]_[A-Za-z0-9]{20,}\b"#),
-            ("github-pat", #"\bgithub_pat_[A-Za-z0-9_]{20,}\b"#),
-            ("aws-key", #"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#),
-            ("private-key", #"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"#),
-            ("api-key", #"(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{20,}"#),
+            ("github-token", #"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}(?![A-Za-z0-9])"#),
+            ("github-pat", #"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_])"#),
+            ("aws-key", #"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])"#),
+            ("private-key", #"----[- ]?BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?[- ]?----"#),
+            ("api-key", #"(?i)(?<![A-Za-z0-9])(?:api[_-]?key|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{20,}"#),
+            ("provider-key", #"(?<![A-Za-z0-9-])(?:sk-(?:proj-|ant-api\d+-)[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{24,}|sk_live_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{35}|xox[baprs]-[0-9A-Za-z\-]{10,})(?![A-Za-z0-9_\-])"#),
         ]
         return defs.compactMap { name, pattern in
             (try? NSRegularExpression(pattern: pattern)).map { (name, $0) }
@@ -155,8 +172,8 @@ public enum SecretScan {
         for (name, re) in patterns {
             let found = matches(re, in: text)
             if found.isEmpty { continue }
-            let known = matches(re, in: base)
-            if found.contains(where: { hit in !known.contains(where: { sameBytes($0, hit) }) }) { return name }
+            let known = Set(matches(re, in: base).map(PathKey.init))
+            if found.contains(where: { !known.contains(PathKey($0)) }) { return name }
         }
         return nil
     }

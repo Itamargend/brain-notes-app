@@ -105,6 +105,9 @@ struct BrainNotesApp: App {
             // Plan P2-4: note text must not show in the app switcher snapshot.
             // B7-3: on a Mac, nor in an unfocused window (Command-Tab, another app in front, screen sharing).
             .overlay { if shouldBlur { PrivacyCover() } }
+            .onChange(of: shouldBlur, initial: true) { _, blurred in
+                app.isPrivacyCovered = blurred
+            }
     }
 
     private var shouldBlur: Bool {
@@ -172,10 +175,14 @@ final class MacWindowFocus {
     }
 
     private func reevaluate() {
-        update(unfocused: Self.isUnfocused(phaseIsActive: phaseIsActive, appIsActive: NSApp.isActive, hasKeyWindow: NSApp.keyWindow != nil))
+        let appActive = NSApp.isActive
+        update(
+            unfocused: Self.isUnfocused(phaseIsActive: phaseIsActive, appIsActive: appActive, hasKeyWindow: NSApp.keyWindow != nil),
+            immediate: !appActive
+        )
     }
 
-    func update(unfocused: Bool) {
+    func update(unfocused: Bool, immediate: Bool = false) {
         pending?.cancel()
         pending = nil
         guard unfocused else {
@@ -183,6 +190,10 @@ final class MacWindowFocus {
             return
         }
         guard !settledUnfocused else { return }
+        if immediate {
+            settledUnfocused = true
+            return
+        }
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.settleDelay)
             guard !Task.isCancelled else { return }
@@ -192,7 +203,7 @@ final class MacWindowFocus {
 }
 #endif
 
-private struct PrivacyCover: View {
+struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.regularMaterial)
@@ -202,6 +213,32 @@ private struct PrivacyCover: View {
         }
         .ignoresSafeArea()
         .accessibilityIdentifier("privacy.cover")
+    }
+}
+
+private struct SheetPrivacyCoverModifier: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var shouldCover: Bool {
+        #if os(iOS)
+        return scenePhase != .active || app.isPrivacyCovered
+        #else
+        return app.isPrivacyCovered
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if shouldCover { PrivacyCover() }
+        }
+    }
+}
+
+extension View {
+    /// Covers modal sheet content whenever the main privacy cover is active (or iOS leaves `.active`).
+    func sheetPrivacyCover() -> some View {
+        modifier(SheetPrivacyCoverModifier())
     }
 }
 
@@ -230,12 +267,14 @@ struct LaunchOptions: Sendable {
     init() {}
 
     init(arguments: [String], environment: [String: String]) {
+        #if DEBUG
         if let i = arguments.firstIndex(of: "-BNScreen"), i + 1 < arguments.count { screen = arguments[i + 1] }
         demo = arguments.contains("-BNDemoFixtures") || environment["BN_DEMO"] == "1" || onboardingStep != nil || opensSampleNotes || isEditorSpike
         hebrew = arguments.contains("-BNHebrew")
         phoneLayout = arguments.contains("-BNPhoneLayout")
-        #if DEBUG
         previewRoot = Self.validatedPreviewRoot(demo: demo, arguments: arguments, environment: environment)
+        #else
+        _ = (arguments, environment)
         #endif
     }
 

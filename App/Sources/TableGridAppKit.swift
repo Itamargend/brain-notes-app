@@ -406,6 +406,7 @@ final class TableGridView: NSView {
         scroller.hasHorizontalScroller = state.isScrollable
 
         plate.frame = plateFrame(state)
+        guard state.table.fitsInInteractiveGrid else { return }
         let rows = state.table.gridRowCount, columns = state.table.gridColumnCount
         while cells.count > rows { cells.removeLast().forEach { $0.removeFromSuperview() } }
         while cells.count < rows { cells.append([]) }

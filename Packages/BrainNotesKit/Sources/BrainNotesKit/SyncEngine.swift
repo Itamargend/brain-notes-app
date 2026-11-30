@@ -568,7 +568,7 @@ public actor SyncEngine {
             switch op.kind {
             case .delete:
                 deleteSeqs.append(op.seq)
-            case .create, .edit:
+            case .create, .edit, .move:
                 guard let content = op.content else { continue }
                 if let violation = PathPolicy.check(path: op.path, content: content) {
                     blocked.append((op, violation.label))
@@ -743,18 +743,50 @@ public actor SyncEngine {
 
         let date: Date?
         let changes: [RemoteChange]
+        var freshNonSyncable: [String]?
+        var addedNonSyncable: [String] = []
         if comparison.truncated {
             let commit = try await client.getCommit(head)
             date = commit.date
-            changes = try await treeDiff(treeSha: commit.treeSha)
+            let diff = try await treeDiff(treeSha: commit.treeSha)
+            changes = diff.changes
+            freshNonSyncable = diff.nonSyncableFolders
         } else {
             date = comparison.headDate
             changes = Self.changes(from: comparison)
+            var removedNonSyncable = false
+            for f in comparison.files {
+                let prevNonSyncable = f.previousPath.map { !PathPolicy.isSyncable($0) } ?? false
+                let curNonSyncable = !PathPolicy.isSyncable(f.path)
+                switch f.status {
+                case .removed:
+                    if curNonSyncable { removedNonSyncable = true }
+                case .renamed:
+                    if prevNonSyncable || curNonSyncable { removedNonSyncable = true }
+                case .added, .modified:
+                    if curNonSyncable {
+                        let parent = MovePaths.parent(f.path)
+                        if !parent.isEmpty { addedNonSyncable.append(parent) }
+                    }
+                }
+            }
+            if removedNonSyncable, let commit = try? await client.getCommit(head),
+               let fullTree = try? await client.tree(commit.treeSha) {
+                freshNonSyncable = Self.nonSyncableFolders(from: fullTree)
+            }
         }
 
         let bodies = try await fetchBodies(changes)
         publish(.applying)
         try apply(changes, bodies: bodies, date: date ?? now())
+        if let freshNonSyncable {
+            try? store.journal.transaction { db in try Journal.setNonSyncableFolders(db, freshNonSyncable) }
+        } else if !addedNonSyncable.isEmpty {
+            try? store.journal.transaction { db in
+                let merged = try Journal.nonSyncableFolders(db) + addedNonSyncable
+                try Journal.setNonSyncableFolders(db, merged)
+            }
+        }
         try moveBase(to: head)
         store.markIndexCurrent()
         return head
@@ -763,11 +795,18 @@ public actor SyncEngine {
     /// A note found edited at launch has a merge base known only as a blob sha. Fetch its text while
     /// that sha still means the base, before a pull moves it to GitHub's newer version.
     private func ensureMergeBases() async throws {
-        // Only an edit can have an unknown base. A note I created has none, whatever GitHub now holds at
+        // Only an edit or move can have an unknown base. A note I created has none, whatever GitHub now holds at
         // that path, and a delete without one is skipped: that text was never mine to delete.
-        let edits = Set(store.journal.outbox().filter { $0.kind == .edit }.map { PathKey($0.path) })
+        var editOrMoveOrigins = Set<PathKey>()
+        for op in store.journal.outbox() {
+            if op.kind == .edit {
+                editOrMoveOrigins.insert(PathKey(op.path))
+            } else if op.kind == .move, let from = op.movedFrom {
+                editOrMoveOrigins.insert(PathKey(from))
+            }
+        }
         for row in store.journal.allFiles() where row.dirty && row.baseText == nil {
-            guard let sha = row.blobSha, edits.contains(PathKey(row.path)) else { continue }
+            guard let sha = row.blobSha, editOrMoveOrigins.contains(PathKey(row.path)) else { continue }
             let text: String
             do { text = try await self.text(ofBlob: sha) } catch EngineError.rejected { continue }
             try store.journal.transaction { db in
@@ -781,6 +820,15 @@ public actor SyncEngine {
             try Journal.setMeta(db, Journal.Key.baseCommit, head)
             try Journal.setMeta(db, Journal.Key.remoteHead, head)
         }
+    }
+
+    private static func nonSyncableFolders(from entries: [TreeEntry]) -> [String] {
+        var folders: [String] = []
+        for e in entries where e.isFile && !PathPolicy.isSyncable(e.path) {
+            let parent = MovePaths.parent(e.path)
+            if !parent.isEmpty { folders.append(parent) }
+        }
+        return Array(Set(folders)).sorted()
     }
 
     private static func changes(from c: Comparison) -> [RemoteChange] {
@@ -804,8 +852,10 @@ public actor SyncEngine {
 
     /// Over 300 changed files: compare the head tree with the journal's blob shas.
     /// A removed path and an added path with the same blob, one to one, are a rename.
-    private func treeDiff(treeSha: String) async throws -> [RemoteChange] {
-        let entries = try await client.tree(treeSha).filter { $0.isFile && PathPolicy.isSyncable($0.path) }
+    private func treeDiff(treeSha: String) async throws -> (changes: [RemoteChange], nonSyncableFolders: [String]) {
+        let allEntries = try await client.tree(treeSha)
+        let nonSyncable = Self.nonSyncableFolders(from: allEntries)
+        let entries = allEntries.filter { $0.isFile && PathPolicy.isSyncable($0.path) }
         var remote: [PathKey: String] = [:]
         for e in entries { remote[PathKey(e.path)] = e.sha }
         var known: [PathKey: String] = [:]
@@ -823,7 +873,7 @@ public actor SyncEngine {
         for e in entries where known[PathKey(e.path)] != e.sha {
             out.append(RemoteChange(path: e.path, kind: .upsert, sha: e.sha))
         }
-        return out
+        return (out, nonSyncable)
     }
 
     /// The bodies a pull applies. They are applied together, so they are held together, within the limits
@@ -1123,6 +1173,8 @@ public actor SyncEngine {
             var finalText: String?
             var finalExists: Bool
             var finalSha: String?
+            /// For an atomic `.move` op: the original GitHub path whose shadow row is cleaned up on landing.
+            var movedFrom: String? = nil
         }
         struct NewAttention: Codable, Equatable {
             var path: String
@@ -1168,9 +1220,19 @@ public actor SyncEngine {
             baseTree[r.path] = ""
             theirsTree[r.path] = ""
         }
+        struct MoveCandidate {
+            var op: OutboxOp
+            var from: String
+            var mine: String
+            var base: String?
+            var remoteSourcePath: String?
+            var remoteSourceText: String?
+        }
+
         var renames = PathMap()
         var planOps: [Op] = []
         var planned: [OutboxOp] = []
+        var moveCandidates: [MoveCandidate] = []
         var blocked: [(OutboxOp, String)] = []
         var theirsByTarget: [PathKey: String] = [:]
 
@@ -1181,6 +1243,40 @@ public actor SyncEngine {
         }
 
         for op in ops {
+            if op.kind == .move, let from = op.movedFrom {
+                guard let mine = op.content else { continue }
+                let originRow = rowByPath[PathKey(from)]
+                let targetRow = rowByPath[PathKey(op.path)]
+                var base = originRow?.baseText ?? targetRow?.baseText
+                do {
+                    if base == nil, let sha = originRow?.blobSha {
+                        base = try await text(ofBlob: sha)
+                        try store.journal.transaction { db in
+                            try db.execute(sql: "UPDATE files SET base_text = ? WHERE path = ? AND base_text IS NULL", arguments: [base, from])
+                        }
+                    }
+                    var remoteSourcePath: String?
+                    var remoteSourceText: String?
+                    if let originRow, let textAtOrigin = try await theirsText(of: originRow) {
+                        remoteSourcePath = from
+                        remoteSourceText = textAtOrigin
+                        remember(from, textAtOrigin)
+                    } else if let renamed = originRow?.renameTo, let renamedRow = rowByPath[PathKey(renamed)],
+                              let textAtRenamed = try await theirsText(of: renamedRow) {
+                        remoteSourcePath = renamed
+                        remoteSourceText = textAtRenamed
+                        remember(renamed, textAtRenamed)
+                    }
+                    moveCandidates.append(MoveCandidate(
+                        op: op, from: from, mine: mine, base: base,
+                        remoteSourcePath: remoteSourcePath, remoteSourceText: remoteSourceText
+                    ))
+                } catch EngineError.rejected(let why) {
+                    blocked.append((op, "rejected:" + why))
+                }
+                continue
+            }
+
             guard let row = rowByPath[PathKey(op.path)] else { continue }
             var base = row.baseText
             do {
@@ -1217,7 +1313,7 @@ public actor SyncEngine {
             switch op.kind {
             case .delete:
                 planOps.append(.delete(path: op.path))
-            case .edit, .create:
+            case .edit, .create, .move:
                 guard let mine = op.content else { continue }
                 if let kind = SecretScan.scanAdded(mine, comparedTo: base) {
                     blocked.append((op, "blocked:secret:" + kind))
@@ -1228,87 +1324,175 @@ public actor SyncEngine {
             planned.append(op)
         }
 
-        // Blocked before planning: the op stays in the outbox, one item in Needs attention.
-        if !blocked.isEmpty {
-            let created = isoTime(now())
-            try store.journal.transaction { db in
-                for (op, reason) in blocked { try Journal.addAttention(db, path: op.path, reason: reason, created: created) }
-            }
-        }
-        guard !planOps.isEmpty else { return }
+        let time = (planned + moveCandidates.map(\.op)).map(\.opTime).min() ?? isoTime(now())
 
-        let time = planned.map(\.opTime).min() ?? isoTime(now())
-        let plan: PlanOutput
-        do {
-            plan = try planCommit(PlanInput(baseTree: baseTree, theirsTree: theirsTree, ops: planOps, renames: renames,
-                                            device: store.device, time: time))
-        } catch {
-            // A failed final guard is a planner bug: send nothing, keep the ops, show it (merge spec 7.6).
-            throw EngineError.rejected("planner: \(error)")
-        }
-
-        let kept = Set(plan.kept)
         var writes: [LandingPlan.Write] = []
         var deletes: [String] = []
         var writtenSha: [PathKey: String] = [:]
         var deleted = Set<PathKey>()
-        var treeWrites: [TreeWrite] = []
-        for e in plan.entries {
-            switch e {
-            case let .write(path, content):
-                let sha = GitBlob.sha(content)
-                writes.append(.init(path: path, content: content, sha: sha))
-                writtenSha[PathKey(path)] = sha
-                treeWrites.append(TreeWrite(path: path, change: .content(content)))
-            case let .delete(path):
-                deletes.append(path)
-                deleted.insert(PathKey(path))
-                treeWrites.append(TreeWrite(path: path, change: .delete))
-            }
-        }
-
         var effects: [LandingPlan.Effect] = []
         var outgoing: [OutboxOp] = []
-        for (i, op) in planned.enumerated() {
-            if kept.contains(i) { continue }
-            outgoing.append(op)
-            let row = rowByPath[PathKey(op.path)]
-            var target = row?.renameTo.flatMap { renames[op.path] != nil ? $0 : nil } ?? op.path
-            if op.kind == .create { target = nfc(op.path) }
-            let key = PathKey(target)
-            var e = LandingPlan.Effect(seq: op.seq, rev: op.rev, opPath: op.path, mine: op.content, target: target,
-                                       finalText: nil, finalExists: false, finalSha: nil)
-            if let sha = writtenSha[key] {
-                e.finalExists = true
-                e.finalSha = sha
-            } else if !deleted.contains(key), let text = theirsByTarget[key] {
-                e.finalExists = true
-                e.finalText = text
-                e.finalSha = rowByPath[key]?.blobSha
-            }
-            effects.append(e)
-        }
-        let attention = plan.attention.map { LandingPlan.NewAttention(path: $0.path, reason: $0.reason.rawValue, copy: $0.copy, detail: $0.detail) }
+        var landingAttention: [LandingPlan.NewAttention] = []
+        var keptAttention: [LandingPlan.NewAttention] = []
+        var landingMoves: [LandingPlan.Move] = []
 
-        // The planner's refusals (path policy, clash, size): the op stays, one item in Needs attention.
-        let keptAttention = attention.filter { $0.reason.hasPrefix("blocked:") || $0.reason == "case-clash" }
-        if !keptAttention.isEmpty {
+        if !planOps.isEmpty {
+            let plan: PlanOutput
+            do {
+                plan = try planCommit(PlanInput(baseTree: baseTree, theirsTree: theirsTree, ops: planOps, renames: renames,
+                                                device: store.device, time: time))
+            } catch {
+                // A failed final guard is a planner bug: send nothing, keep the ops, show it (merge spec 7.6).
+                throw EngineError.rejected("planner: \(error)")
+            }
+
+            let kept = Set(plan.kept)
+            for e in plan.entries {
+                switch e {
+                case let .write(path, content):
+                    let sha = GitBlob.sha(content)
+                    writes.append(.init(path: path, content: content, sha: sha))
+                    writtenSha[PathKey(path)] = sha
+                case let .delete(path):
+                    deletes.append(path)
+                    deleted.insert(PathKey(path))
+                }
+            }
+
+            for (i, op) in planned.enumerated() {
+                if kept.contains(i) { continue }
+                outgoing.append(op)
+                let row = rowByPath[PathKey(op.path)]
+                var target = row?.renameTo.flatMap { renames[op.path] != nil ? $0 : nil } ?? op.path
+                if op.kind == .create { target = nfc(op.path) }
+                let key = PathKey(target)
+                var e = LandingPlan.Effect(seq: op.seq, rev: op.rev, opPath: op.path, mine: op.content, target: target,
+                                           finalText: nil, finalExists: false, finalSha: nil)
+                if let sha = writtenSha[key] {
+                    e.finalExists = true
+                    e.finalSha = sha
+                } else if !deleted.contains(key), let text = theirsByTarget[key] {
+                    e.finalExists = true
+                    e.finalText = text
+                    e.finalSha = rowByPath[key]?.blobSha
+                }
+                effects.append(e)
+            }
+            let attention = plan.attention.map { LandingPlan.NewAttention(path: $0.path, reason: $0.reason.rawValue, copy: $0.copy, detail: $0.detail) }
+            keptAttention = attention.filter { $0.reason.hasPrefix("blocked:") || $0.reason == "case-clash" }
+            landingAttention = attention.filter { !($0.reason.hasPrefix("blocked:") || $0.reason == "case-clash") }
+        }
+
+        // Plan atomic `.move` ops: secret scan, path policy, collision check, and 3-way merge all run BEFORE any
+        // source path is deleted, so a blocked move never removes the old path from GitHub and never clutters `_trash/`.
+        if !moveCandidates.isEmpty {
+            let movingRemoteSources = Set(moveCandidates.compactMap(\.remoteSourcePath).map(PathKey.init))
+            var moveIndex = PathIndex(
+                theirsTree.keys.filter { !movingRemoteSources.contains(PathKey($0)) && !deleted.contains(PathKey($0)) }
+                + writes.map(\.path)
+            )
+            for candidate in moveCandidates {
+                let op = candidate.op
+                if let kind = SecretScan.scanAdded(candidate.mine, comparedTo: candidate.base) {
+                    blocked.append((op, "blocked:secret:" + kind))
+                    continue
+                }
+                let nfcTo = nfc(op.path)
+                if let block = checkPath(nfcTo, content: candidate.mine) {
+                    blocked.append((op, "blocked:" + block.rawValue))
+                    continue
+                }
+                if moveIndex.takenByAny(nfcTo) || moveIndex.clash(nfcTo, strict: true) != nil {
+                    blocked.append((op, "case-clash"))
+                    continue
+                }
+                let finalText: String
+                var conflictCopyText: String?
+                var conflictReason: String?
+                do {
+                    if let remoteText = candidate.remoteSourceText {
+                        let merged = try mergeFile(base: candidate.base, mine: candidate.mine, theirs: remoteText)
+                        finalText = merged.content ?? candidate.mine
+                        conflictCopyText = merged.copy
+                        conflictReason = merged.reason?.rawValue
+                    } else {
+                        finalText = candidate.mine
+                    }
+                } catch {
+                    throw EngineError.rejected("planner: \(error)")
+                }
+                if finalText.utf8.count > maxNoteBytes {
+                    blocked.append((op, "blocked:too-large"))
+                    continue
+                }
+                var copyToWrite: (path: String, body: String, sha: String)?
+                if let copy = conflictCopyText {
+                    let stamp = try copyStamp(time)
+                    let copyBody = copyHeader(nfcTo, device: store.device, time: time) + copy
+                    if copyBody.utf8.count > maxNoteBytes {
+                        blocked.append((op, "blocked:too-large"))
+                        continue
+                    }
+                    let copyPath = freePath(moveIndex.respell("_inbox/conflict-\(copySlug(nfcTo))-\(stamp).md"), moveIndex)
+                    copyToWrite = (copyPath, copyBody, GitBlob.sha(copyBody))
+                }
+                moveIndex.add(nfcTo)
+                if let copyToWrite {
+                    moveIndex.add(copyToWrite.path)
+                    writes.append(.init(path: copyToWrite.path, content: copyToWrite.body, sha: copyToWrite.sha))
+                    writtenSha[PathKey(copyToWrite.path)] = copyToWrite.sha
+                    landingAttention.append(.init(path: nfcTo, reason: "conflict-copy", copy: copyToWrite.path, detail: conflictReason))
+                }
+                let finalSha = GitBlob.sha(finalText)
+                if let src = candidate.remoteSourcePath, !sameBytes(src, nfcTo) {
+                    deletes.append(src)
+                    deleted.insert(PathKey(src))
+                }
+                writes.append(.init(path: nfcTo, content: finalText, sha: finalSha))
+                writtenSha[PathKey(nfcTo)] = finalSha
+                landingMoves.append(.init(from: candidate.from, to: nfcTo))
+                outgoing.append(op)
+                effects.append(LandingPlan.Effect(
+                    seq: op.seq, rev: op.rev, opPath: op.path, mine: candidate.mine, target: nfcTo,
+                    finalText: nil, finalExists: true, finalSha: finalSha, movedFrom: candidate.from
+                ))
+            }
+        }
+
+        // Blocked before planning or by policy/clash: the op stays in the outbox, one item in Needs attention.
+        if !blocked.isEmpty || !keptAttention.isEmpty {
             let created = isoTime(now())
             try store.journal.transaction { db in
+                for (op, reason) in blocked { try Journal.addAttention(db, path: op.path, reason: reason, created: created) }
                 for a in keptAttention {
                     try Journal.addAttention(db, path: a.path, reason: a.reason, copyPath: a.copy, detail: a.detail, created: created)
                 }
             }
         }
-        let landingAttention = attention.filter { !($0.reason.hasPrefix("blocked:") || $0.reason == "case-clash") }
 
         guard !outgoing.isEmpty else { return }
 
-        if plan.entries.isEmpty {
+        // Deduplicate deletes against writes so a path replaced in the same commit is written once, never both deleted and written.
+        let writtenKeys = Set(writes.map { PathKey($0.path) })
+        var uniqueDeletes: [String] = []
+        var seenDeletes = Set<PathKey>()
+        for d in deletes {
+            let k = PathKey(d)
+            if !writtenKeys.contains(k), seenDeletes.insert(k).inserted {
+                uniqueDeletes.append(d)
+            }
+        }
+        deletes = uniqueDeletes
+
+        var treeWrites: [TreeWrite] = []
+        for d in deletes { treeWrites.append(TreeWrite(path: d, change: .delete)) }
+        for w in writes { treeWrites.append(TreeWrite(path: w.path, change: .content(w.content))) }
+
+        if treeWrites.isEmpty {
             if treeOnly { return }
             // Everything was already true on GitHub: no commit, the outbox just clears.
             try land(LandingPlan(commit: head, parent: head, date: time, isCommit: false, writes: [], deletes: [],
-                                 effects: effects, attention: landingAttention))
+                                 effects: effects, attention: landingAttention, moves: landingMoves.isEmpty ? nil : landingMoves))
             return
         }
 
@@ -1341,7 +1525,8 @@ public actor SyncEngine {
         }
 
         let landing = LandingPlan(commit: commitSha, parent: head, date: time, isCommit: true, writes: writes,
-                                  deletes: deletes, effects: effects, attention: landingAttention)
+                                  deletes: deletes, effects: effects, attention: landingAttention,
+                                  moves: landingMoves.isEmpty ? nil : landingMoves)
         try store.journal.setPendingPush(PendingPush(commit: commitSha, parent: head, planJSON: try JSONEncoder().encode(landing)))
 
         do {
@@ -1427,6 +1612,7 @@ public actor SyncEngine {
         case .edit: verb = "edit"
         case .create: verb = "add"
         case .delete: verb = "delete"
+        case .move: verb = "move"
         }
         let extra = outgoing.count > 1 ? " (+\(outgoing.count - 1))" : ""
         return "notes: \(verb) \(first.path)\(extra)\n\nBrain-Notes-Device: \(device)\nBrain-Notes-Op: \(first.opId)"
@@ -1523,6 +1709,9 @@ public actor SyncEngine {
                 if cur.rev == e.rev {
                     try Journal.removeOp(db, seq: e.seq)
                     try Journal.resolvePushProblems(db, path: e.opPath)
+                    if let from = e.movedFrom, !written.contains(PathKey(from)), try !hasLiveOp(from) {
+                        try removeLanded(db, from, touched: &touched)
+                    }
                     if written.contains(PathKey(e.target)) { continue }
                     if let text = e.finalText {
                         // The commit leaves GitHub's text here: the device takes it.
@@ -1534,6 +1723,9 @@ public actor SyncEngine {
                     }
                 } else {
                     // Typed during the push. What was pushed is the base for what was typed after it.
+                    if let from = e.movedFrom, !written.contains(PathKey(from)), try !hasLiveOp(from) {
+                        try removeLanded(db, from, touched: &touched)
+                    }
                     var row = try Journal.file(db, e.opPath) ?? FileRow(path: e.opPath, blobSha: nil, dirty: true)
                     row.dirty = true
                     row.baseText = e.mine ?? e.finalText
@@ -1544,7 +1736,7 @@ public actor SyncEngine {
                     if cur.kind != .delete {
                         kind = e.finalExists && e.mine != nil ? .edit : .create
                     }
-                    try db.execute(sql: "UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, in_flight = 0 WHERE seq = ?",
+                    try db.execute(sql: "UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, moved_from = NULL, in_flight = 0 WHERE seq = ?",
                                    arguments: [newId(), stamp, kind.rawValue, e.seq])
                 }
             }
@@ -1685,9 +1877,13 @@ public actor SyncEngine {
 
         // Unsynced notes made before the first sync finished survive, from the outbox.
         let created = isoTime(now())
+        let nonSyncableFolders = Self.nonSyncableFolders(from: listing)
         try store.journal.transaction { db in
             let unsynced = try Journal.outbox(db)
-            let keepSet = Set(unsynced.map { PathKey($0.path) })
+            var keepSet = Set(unsynced.map { PathKey($0.path) })
+            for op in unsynced {
+                if let from = op.movedFrom { keepSet.insert(PathKey(from)) }
+            }
             for row in try Row.fetchAll(db, sql: "SELECT path FROM files") {
                 let path: String = row["path"]
                 if !keepSet.contains(PathKey(path)) { try Journal.removeFile(db, path) }
@@ -1703,6 +1899,7 @@ public actor SyncEngine {
             for held in heldBack {
                 try holdBack(db, path: held.entry.path, sha: held.entry.sha, modified: nil, reason: held.reason, detail: held.detail, created: created)
             }
+            try Journal.setNonSyncableFolders(db, nonSyncableFolders)
             try Journal.setMeta(db, Journal.Key.baseCommit, head)
             try Journal.setMeta(db, Journal.Key.remoteHead, head)
             try Journal.setMeta(db, Journal.Key.datesPending, "1")
@@ -1790,9 +1987,11 @@ public actor SyncEngine {
                 for op in ops {
                     try Journal.removeOp(db, seq: op.seq)
                     try Journal.removeFile(db, op.path)
+                    if let from = op.movedFrom { try Journal.removeFile(db, from) }
                 }
                 try db.execute(sql: "UPDATE attention SET resolved = 1 WHERE resolved = 0")
                 try db.execute(sql: "DELETE FROM pending_push")
+                try Journal.setNonSyncableFolders(db, [])
                 try Journal.setMeta(db, Journal.Key.baseCommit, nil)
                 try Journal.setMeta(db, Journal.Key.remoteHead, nil)
                 try Journal.setMeta(db, Journal.Key.refEtag, nil)

@@ -269,6 +269,8 @@ struct FolderRow: View {
                         folderProblem = "There is already a folder with that name here."
                     case .failure(.notAllowed):
                         folderProblem = "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
+                    case .failure(.containsOtherFiles):
+                        folderProblem = "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together."
                     }
                 }
             }
@@ -317,7 +319,7 @@ struct FolderRow: View {
 
                     Menu {
                         Button {
-                            Task { _ = await app.moveFolder(path: node.path, into: "") }
+                            Task { await performMoveFolder(into: "") }
                         } label: {
                             Label("Top Level", systemImage: "folder")
                         }
@@ -330,7 +332,7 @@ struct FolderRow: View {
                                 movingFolderPath: node.path,
                                 currentParent: currentParent
                             ) { dest in
-                                Task { _ = await app.moveFolder(path: node.path, into: dest) }
+                                Task { await performMoveFolder(into: dest) }
                             }
                         }
                     } label: {
@@ -349,6 +351,19 @@ struct FolderRow: View {
                 }
         }
         .accessibilityIdentifier("folder.\(node.path)")
+    }
+
+    private func performMoveFolder(into parent: String) async {
+        switch await app.moveFolderResult(path: node.path, into: parent) {
+        case .success:
+            break
+        case .failure(.containsOtherFiles):
+            folderProblem = "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together."
+        case .failure(.alreadyExists):
+            folderProblem = "There is already a folder with that name there."
+        case .failure(.noName), .failure(.notAllowed):
+            folderProblem = "This folder can't be moved there."
+        }
     }
 
     private func loadPeekNotes() async {
@@ -466,7 +481,7 @@ private struct NewFolderPrompt: ViewModifier {
                 problem = "A folder needs a name."
             case .failure(.alreadyExists):
                 problem = "There is already a folder with that name here."
-            case .failure(.notAllowed):
+            case .failure(.notAllowed), .failure(.containsOtherFiles):
                 problem = "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
             }
         }

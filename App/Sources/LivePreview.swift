@@ -786,6 +786,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         var stillTyping = false
         var out: [MarkdownStyler.TableSpan] = []
         for span in TableEdits.spans(in: storage.string) {
+            guard span.table.fitsInInteractiveGrid else { continue }
             if let caret, isTyping || isTypingATable, holdsCaret(span.range, caret),
                !known.contains(where: { $0.range.location == span.range.location }) {
                 stillTyping = true
@@ -1056,7 +1057,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let linePoint = CGPoint(x: local.x - lineFrag.typographicBounds.minX, y: local.y - lineFrag.typographicBounds.minY)
         let charIndex = lineFrag.characterIndex(for: linePoint)
         let docOffset = min(storage.length, max(0, start + charIndex))
-        guard let match = MarkdownEdits.activeFormat(in: storage.string, selection: NSRange(location: docOffset, length: 0)).link,
+        guard let match = MarkdownEdits.activeFormat(in: storage.string, selection: NSRange(location: docOffset, length: 0), fences: context.fences).link,
               docOffset >= match.wholeRange.location,
               docOffset < NSMaxRange(match.wholeRange) else {
             return nil

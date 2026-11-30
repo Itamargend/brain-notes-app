@@ -1,3 +1,4 @@
+#if DEBUG
 import BrainNotesKit
 import SwiftUI
 
@@ -116,3 +117,4 @@ struct StyleTimingLine: View {
             }
     }
 }
+#endif

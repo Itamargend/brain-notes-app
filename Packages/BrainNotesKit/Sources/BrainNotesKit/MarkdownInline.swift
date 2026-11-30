@@ -695,22 +695,32 @@ private struct SpanScanner {
     }
 
     private mutating func pairDelimiters() {
+        // CommonMark `openersBottom` memoization keeps delimiter pairing linear (`O(N)`) even on lines
+        // containing thousands of unmatched `*`, `_`, or `~~` runs.
+        var openersBottom: [Int: Int] = [:]
         var closer = 0
         while closer < delimiters.count {
             guard delimiters[closer].canClose, delimiters[closer].count > 0 else {
                 closer += 1
                 continue
             }
+            let c = delimiters[closer]
+            let bottomKey = (Int(c.char) << 3) | ((c.originalCount % 3) << 1) | (c.canOpen ? 1 : 0)
+            let bottom = openersBottom[bottomKey] ?? -1
             var opener = closer - 1
             var found: Int?
-            while opener >= 0 {
-                if delimiters[opener].char == delimiters[closer].char, delimiters[opener].canOpen, delimiters[opener].count > 0, !breaksRuleOfThree(opener, closer) {
+            while opener > bottom {
+                if delimiters[opener].char == c.char, delimiters[opener].canOpen, delimiters[opener].count > 0, !breaksRuleOfThree(opener, closer) {
                     found = opener
                     break
                 }
                 opener -= 1
             }
             guard let found else {
+                openersBottom[bottomKey] = closer - 1
+                if !delimiters[closer].canOpen {
+                    delimiters[closer].count = 0
+                }
                 closer += 1
                 continue
             }

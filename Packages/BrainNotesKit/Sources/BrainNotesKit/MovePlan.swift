@@ -117,6 +117,18 @@ enum MovePaths {
         new + String(decoding: p.utf8.dropFirst(old.utf8.count), as: UTF8.self)
     }
 
+    /// Normalization- and case-safe folder rebase: replaces the leading `old` folder segments of `p` with `new`
+    /// without slicing raw UTF-8 byte offsets across NFC/NFD differences.
+    static func rebaseSegments(_ p: String, from old: String, to new: String) -> String {
+        if sameBytes(foldKey(p), foldKey(old)) { return new }
+        if hasPrefix(p, old + "/") { return rebase(p, from: old, to: new) }
+        let oldSegCount = old.split(separator: "/", omittingEmptySubsequences: false).count
+        let parts = p.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > oldSegCount else { return new }
+        let suffix = parts.dropFirst(oldSegCount).joined(separator: "/")
+        return new.isEmpty ? suffix : new + "/" + suffix
+    }
+
     /// The same folder or inside it, in any case or NFC/NFD spelling.
     static func isSameOrInside(_ p: String, _ folder: String) -> Bool {
         let a = foldKey(p), b = foldKey(folder)

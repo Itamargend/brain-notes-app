@@ -115,7 +115,7 @@ public final class NoteStore: @unchecked Sendable {
     /// earlier read, so a second capture may have taken it since; a plain save would then treat this text as an
     /// edit of that note and replace its unsynced text. With `createOnly`, the check and the write are one
     /// transaction, and a taken path throws `PathTaken` with nothing written.
-    func save(path requested: String, text: String, editingFrom: String?, updateIndex: Bool, createOnly: Bool = false) throws -> String {
+    func save(path requested: String, text: String, editingFrom: String?, updateIndex: Bool, createOnly: Bool = false, lockName: Bool = false) throws -> String {
         let time = now()
         var finalPath = requested
         var extraCopy: String?
@@ -132,7 +132,8 @@ public final class NoteStore: @unchecked Sendable {
                 path = owner
                 finalPath = owner
             }
-            var row = try Journal.file(db, path) ?? FileRow(path: path, blobSha: nil)
+            var row = try Journal.file(db, path) ?? FileRow(path: path, blobSha: nil, lockName: lockName)
+            if lockName { row.lockName = true }
             let op = try Journal.op(db, path: path)
             if let c = op?.content, sameBytes(c, text) { return false }
             let disk = try files.readText(path)
@@ -159,14 +160,17 @@ public final class NoteStore: @unchecked Sendable {
                 kind = .create
             case .edit?:
                 kind = .edit
+            case .move?:
+                kind = .move
             case .delete?, nil:
                 kind = row.blobSha == nil ? .create : .edit
             }
             let opTime = isoTime(time)
-            try Journal.upsertOp(db, path: path, kind: kind, content: text, newId: newId(), time: opTime)
+            try Journal.upsertOp(db, path: path, kind: kind, content: text, newId: newId(), time: opTime, movedFrom: op?.movedFrom)
 
             // A note that was never pushed follows its first line; nothing on GitHub links to it yet.
-            if kind == .create, op?.inFlight != true, row.blobSha == nil, op != nil, !FolderPlaceholder.isPlaceholder(path) {
+            // Moved, duplicated, or restored notes set `lockName` so edits never silently rewrite their filename.
+            if kind == .create, op?.inFlight != true, row.blobSha == nil, op != nil, !row.lockName, !FolderPlaceholder.isPlaceholder(path) {
                 let folder = SearchIndex.folder(of: path)
                 let wanted = try Self.notePath(db, folder: folder, text: text, excluding: path)
                 if !sameBytes(wanted, path) {
@@ -208,31 +212,167 @@ public final class NoteStore: @unchecked Sendable {
     }
 
     /// Moves an existing note to `folder` (`""` for the root level) locally in the journal so it works offline, in demo mode,
-    /// and with unsynced notes, preserving YAML frontmatter (`pinned: true`) and avoiding filename collisions.
+    /// and with unsynced notes, preserving exact filenames, YAML frontmatter (`pinned: true`), and atomic move semantics
+    /// (zero `_trash/` duplicates and zero split-commits on GitHub).
     public func moveNoteLocally(_ path: String, toFolder folder: String) throws -> String {
         let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let currentFolder = SearchIndex.folder(of: path)
-        if sameBytes(currentFolder, cleanFolder) { return path }
+        if sameBytes(foldKey(currentFolder), foldKey(cleanFolder)) { return path }
         if !cleanFolder.isEmpty, !PathPolicy.isInbox(cleanFolder), !PathPolicy.canHoldNotes(folder: cleanFolder) {
             throw FolderProblem.notAllowed
         }
-        guard let text = try read(path) else { return path }
-        let stem = NoteText.fileStem(path)
-        let newPath = try journal.queue.read { db -> String in
-            var all = try String.fetchAll(db, sql: "SELECT path FROM files")
-            all.removeAll { sameBytes($0, path) }
-            let tree = PathIndex(all)
-            let safeStem = PathPolicy.fileName(fromFirstLine: stem)
-            let wanted = tree.respell(nfc((cleanFolder.isEmpty ? "" : cleanFolder + "/") + safeStem + ".md"))
-            var candidate = freePath(wanted, tree)
-            if checkPath(candidate) != nil || tree.clash(candidate, strict: true) != nil {
-                candidate = try Self.notePath(db, folder: cleanFolder, text: text, excluding: path)
+        let time = now()
+        var movedRecord: (from: String, to: String, text: String, modified: Date?)?
+        let landed: String = try journal.queue.write { db in
+            let sourcePath: String
+            if try Journal.file(db, path) != nil {
+                sourcePath = path
+            } else if let owner = try Self.fileOwner(db, of: path) {
+                sourcePath = owner
+            } else {
+                return path
             }
-            return candidate
+            guard let sourceRow = try Journal.file(db, sourcePath), sourceRow.local else { return path }
+            let sourceOp = try Journal.op(db, path: sourcePath)
+            guard sourceOp?.kind != .delete, sourceOp?.inFlight != true else { return path }
+            guard let text = (try files.readText(sourcePath)) ?? sourceOp?.content else { return path }
+
+            let originPath = sourceOp?.movedFrom
+            let allFiles = try String.fetchAll(db, sql: "SELECT path FROM files")
+            let movedFroms = try String.fetchAll(db, sql: "SELECT moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL",
+                                                 arguments: [OpKind.move.rawValue])
+            var reserved = allFiles + movedFroms
+            reserved.removeAll { sameBytes($0, sourcePath) }
+            if let originPath {
+                reserved.removeAll { sameBytes($0, originPath) }
+            }
+            let tree = PathIndex(reserved)
+            // Keep the note's exact filename (avoiding 60-char truncation or Markdown stripping).
+            let fileName = MovePaths.lastSegment(sourcePath)
+            let rawWanted = nfc((cleanFolder.isEmpty ? "" : cleanFolder + "/") + fileName)
+            let wanted = tree.respell(rawWanted)
+            let targetPath: String
+            if let numbered = try? MovePlanner.free(wanted, tree, isNote: true) {
+                targetPath = numbered
+            } else {
+                var candidate = freePath(wanted, tree)
+                if checkPath(candidate) != nil || !FileStore.nameFits(candidate) || tree.clash(candidate, strict: true) != nil {
+                    candidate = try Self.notePath(db, folder: cleanFolder, text: text, excluding: sourcePath)
+                }
+                targetPath = candidate
+            }
+            guard !sameBytes(foldKey(targetPath), foldKey(sourcePath)) else { return sourcePath }
+            let movedBackToOrigin = originPath.map { sameBytes($0, targetPath) } ?? false
+            if !movedBackToOrigin {
+                guard try Journal.file(db, targetPath) == nil,
+                      try Self.fileOwner(db, of: targetPath) == nil,
+                      !files.exists(targetPath) else {
+                    throw FolderProblem.alreadyExists
+                }
+            }
+            let mod = try moveOneInTransaction(db, from: sourcePath, to: targetPath, sourceRow: sourceRow, sourceOp: sourceOp, text: text, time: time)
+            movedRecord = (sourcePath, targetPath, text, mod)
+            return targetPath
         }
-        let savedPath = try save(path: newPath, text: text)
-        try delete(path: path)
-        return savedPath
+        if let movedRecord {
+            try? index.remove(path: movedRecord.from)
+            reindex(movedRecord.to, text: movedRecord.text, modified: movedRecord.modified)
+        }
+        return landed
+    }
+
+    /// Moves a single note inside an open journal write transaction, keeping unsynced notes as `.create` (with `lockName`)
+    /// and synced notes as an atomic `.move` paired with a non-local shadow row at the original GitHub path.
+    private func moveOneInTransaction(
+        _ db: Database,
+        from sourcePath: String,
+        to targetPath: String,
+        sourceRow: FileRow,
+        sourceOp: OutboxOp?,
+        text: String,
+        time: Date
+    ) throws -> Date? {
+        let hadDiskFile = files.exists(sourcePath)
+        if hadDiskFile {
+            try files.move(sourcePath, to: targetPath)
+            try files.remove(sourcePath)
+        } else {
+            try files.write(targetPath, text)
+        }
+        let st = files.stat(targetPath)
+        let mod = sourceRow.modified ?? time
+
+        // Never synced to GitHub: simply relocate the local `.create` op and lock its filename.
+        if sourceRow.blobSha == nil, sourceOp?.movedFrom == nil {
+            try Journal.removeFile(db, sourcePath)
+            let nextRow = FileRow(path: targetPath, blobSha: nil, dirty: true, baseText: nil, modified: mod,
+                                  diskSize: st?.size, diskMtime: st?.mtime, local: true, renameTo: nil, lockName: true)
+            try Journal.putFile(db, nextRow)
+            if let op = sourceOp {
+                try db.execute(sql: "UPDATE outbox SET path = ?, content = ?, content_hash = ?, rev = rev + 1, parked = 0 WHERE seq = ?",
+                               arguments: [targetPath, text, contentHash(text), op.seq])
+            } else {
+                try Journal.upsertOp(db, path: targetPath, kind: .create, content: text, newId: newId(), time: isoTime(time))
+            }
+            try db.execute(sql: "UPDATE attention SET path = ? WHERE path = ?", arguments: [targetPath, sourcePath])
+            return mod
+        }
+
+        // Synced (or already moved from a synced origin): track the original GitHub path in `moved_from`.
+        let originPath = sourceOp?.movedFrom ?? sourcePath
+        let originRow = (try? Journal.file(db, originPath)) ?? sourceRow
+        let originSha = originRow.blobSha ?? sourceRow.blobSha
+        let baseText: String? = sourceRow.dirty ? (sourceRow.baseText ?? originRow.baseText) : text
+
+        // Moved right back to its original GitHub path before sync: cancel the pending move cleanly.
+        if sameBytes(targetPath, originPath) {
+            try Journal.removeFile(db, sourcePath)
+            if let op = sourceOp {
+                if let originSha, sameBytes(GitBlob.sha(text), originSha) {
+                    try Journal.removeOp(db, seq: op.seq)
+                    try Journal.resolvePushProblems(db, path: sourcePath)
+                    let cleanRow = FileRow(path: originPath, blobSha: originSha, dirty: false, baseText: nil, modified: mod,
+                                           diskSize: st?.size, diskMtime: st?.mtime, local: true, renameTo: originRow.renameTo, lockName: true)
+                    try Journal.putFile(db, cleanRow)
+                } else {
+                    try db.execute(
+                        sql: "UPDATE outbox SET path = ?, kind = ?, content = ?, content_hash = ?, moved_from = NULL, rev = rev + 1, parked = 0 WHERE seq = ?",
+                        arguments: [originPath, OpKind.edit.rawValue, text, contentHash(text), op.seq]
+                    )
+                    let dirtyRow = FileRow(path: originPath, blobSha: originSha, dirty: true, baseText: baseText, modified: mod,
+                                           diskSize: st?.size, diskMtime: st?.mtime, local: true, renameTo: originRow.renameTo, lockName: true)
+                    try Journal.putFile(db, dirtyRow)
+                }
+            } else {
+                let restoredRow = FileRow(path: originPath, blobSha: originSha, dirty: false, baseText: nil, modified: mod,
+                                          diskSize: st?.size, diskMtime: st?.mtime, local: true, renameTo: originRow.renameTo, lockName: true)
+                try Journal.putFile(db, restoredRow)
+            }
+            try db.execute(sql: "UPDATE attention SET path = ? WHERE path = ?", arguments: [originPath, sourcePath])
+            return mod
+        }
+
+        // Keep a non-local dirty shadow row at `originPath` so remote pulls update its `blobSha`/`renameTo` without
+        // touching the moved file on disk, and remove any intermediate hop row.
+        if !sameBytes(sourcePath, originPath) {
+            try Journal.removeFile(db, sourcePath)
+        }
+        let shadow = FileRow(path: originPath, blobSha: originSha, dirty: true, baseText: baseText, modified: originRow.modified ?? mod,
+                             diskSize: nil, diskMtime: nil, local: false, renameTo: originRow.renameTo, lockName: true)
+        try Journal.putFile(db, shadow)
+        let targetRow = FileRow(path: targetPath, blobSha: nil, dirty: true, baseText: baseText, modified: mod,
+                                diskSize: st?.size, diskMtime: st?.mtime, local: true, renameTo: nil, lockName: true)
+        try Journal.putFile(db, targetRow)
+        if let op = sourceOp {
+            try db.execute(
+                sql: "UPDATE outbox SET path = ?, kind = ?, content = ?, content_hash = ?, moved_from = ?, rev = rev + 1, parked = 0 WHERE seq = ?",
+                arguments: [targetPath, OpKind.move.rawValue, text, contentHash(text), originPath, op.seq]
+            )
+        } else {
+            try Journal.upsertOp(db, path: targetPath, kind: .move, content: text, newId: newId(), time: isoTime(time), movedFrom: originPath)
+        }
+        try db.execute(sql: "UPDATE attention SET path = ? WHERE path = ?", arguments: [targetPath, sourcePath])
+        return mod
     }
 
     /// Creates a clean unpinned copy of `path` in the same folder (`<stem> copy.md`, `<stem> copy 2.md`, …) and returns its path.
@@ -242,21 +382,28 @@ public final class NoteStore: @unchecked Sendable {
         let clean = ConflictCopy(text: unpinned)?.mine ?? unpinned
         let folder = SearchIndex.folder(of: path)
         let stem = NoteText.fileStem(path)
-        let newPath = try journal.queue.read { db -> String in
-            let all = try String.fetchAll(db, sql: "SELECT path FROM files")
-            let tree = PathIndex(all)
-            let safeCopyStem = PathPolicy.fileName(fromFirstLine: stem + " copy")
-            let wanted = tree.respell(nfc((folder.isEmpty ? "" : folder + "/") + safeCopyStem + ".md"))
-            if let numbered = try? MovePlanner.free(wanted, tree, isNote: true) {
-                return numbered
+        for _ in 0..<8 {
+            let newPath = try journal.queue.read { db -> String in
+                let all = try String.fetchAll(db, sql: "SELECT path FROM files")
+                let tree = PathIndex(all)
+                let safeCopyStem = PathPolicy.fileName(fromFirstLine: stem + " copy")
+                let wanted = tree.respell(nfc((folder.isEmpty ? "" : folder + "/") + safeCopyStem + ".md"))
+                if let numbered = try? MovePlanner.free(wanted, tree, isNote: true) {
+                    return numbered
+                }
+                var fallback = freePath(wanted, tree)
+                if checkPath(fallback) != nil || tree.clash(fallback, strict: true) != nil {
+                    fallback = freePath(tree.respell(PathPolicy.inboxFolder + "/Untitled copy.md"), tree)
+                }
+                return fallback
             }
-            var fallback = freePath(wanted, tree)
-            if checkPath(fallback) != nil || tree.clash(fallback, strict: true) != nil {
-                fallback = freePath(tree.respell(PathPolicy.inboxFolder + "/Untitled copy.md"), tree)
+            do {
+                return try save(path: newPath, text: clean, editingFrom: nil, updateIndex: true, createOnly: true, lockName: true)
+            } catch is PathTaken {
+                continue
             }
-            return fallback
         }
-        return try save(path: newPath, text: clean)
+        throw FolderProblem.alreadyExists
     }
 
     /// Moves a folder (notes + empty subfolders) into `parent` (`""` for top level) locally via the journal.
@@ -277,19 +424,20 @@ public final class NoteStore: @unchecked Sendable {
             return cleanFolder
         }
         let empty = files.emptyFolders()
-        let allPaths = try journal.queue.read { db in
-            try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE o.kind IS NULL OR o.kind != ?",
-                arguments: [OpKind.delete.rawValue]
-            )
+        let (allFilePaths, activeRows, nonSyncable) = try journal.queue.read { db -> ([String], [FileRow], [String]) in
+            (try String.fetchAll(db, sql: "SELECT path FROM files"),
+             try Journal.activeFileRows(db),
+             try Journal.nonSyncableFolders(db))
         }
-        let tree = PathIndex(allPaths + empty.map { $0 + "/\u{0}" })
+        try checkFolderCanRelocate(cleanFolder, activeRows: activeRows, nonSyncableFolders: nonSyncable)
+        // Target collision index includes ALL `files` rows (including pending deletes and move shadows) so a moved
+        // folder can never hijack a pending-delete row from an unrelated note.
+        let tree = PathIndex(allFilePaths + empty.map { $0 + "/\u{0}" })
         let wanted = tree.respell(nfc(MovePaths.join(cleanParent, MovePaths.lastSegment(cleanFolder))))
         guard let target = try? MovePlanner.free(wanted, tree, isNote: false) else {
             throw FolderProblem.notAllowed
         }
-        try relocateFolderContentsLocally(from: cleanFolder, to: target, allPaths: allPaths, emptyFolders: empty)
+        try relocateFolderContentsLocally(from: cleanFolder, to: target, activeRows: activeRows, allFilePaths: allFilePaths, emptyFolders: empty)
         return target
     }
 
@@ -310,14 +458,13 @@ public final class NoteStore: @unchecked Sendable {
             throw FolderProblem.notAllowed
         }
         let empty = files.emptyFolders()
-        let allPaths = try journal.queue.read { db in
-            try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE o.kind IS NULL OR o.kind != ?",
-                arguments: [OpKind.delete.rawValue]
-            )
+        let (allFilePaths, activeRows, nonSyncable) = try journal.queue.read { db -> ([String], [FileRow], [String]) in
+            (try String.fetchAll(db, sql: "SELECT path FROM files"),
+             try Journal.activeFileRows(db),
+             try Journal.nonSyncableFolders(db))
         }
-        let tree = PathIndex(allPaths + empty.map { $0 + "/x.md" })
+        try checkFolderCanRelocate(cleanFolder, activeRows: activeRows, nonSyncableFolders: nonSyncable)
+        let tree = PathIndex(allFilePaths + empty.map { $0 + "/x.md" })
         let wanted = String(decoding: tree.respell(nfc(rawTarget) + "/x.md").utf8.dropLast(5), as: UTF8.self)
         if tree.takenByAny(wanted) || files.exists(wanted) {
             throw FolderProblem.alreadyExists
@@ -325,30 +472,41 @@ public final class NoteStore: @unchecked Sendable {
         if tree.clash(wanted + "/x.md", strict: true) != nil {
             throw FolderProblem.notAllowed
         }
-        try relocateFolderContentsLocally(from: cleanFolder, to: wanted, allPaths: allPaths, emptyFolders: empty)
+        try relocateFolderContentsLocally(from: cleanFolder, to: wanted, activeRows: activeRows, allFilePaths: allFilePaths, emptyFolders: empty)
         return wanted
     }
 
-    /// Removes an empty folder (and any `_folder.md` placeholder files inside it) from disk and the journal.
-    public func removeEmptyOrPlaceholderFolder(_ folder: String) throws {
-        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !cleanFolder.isEmpty, !PathPolicy.isInbox(cleanFolder) else { return }
-        let prefix = cleanFolder + "/"
-        let (allPaths, deletingKeys) = try journal.queue.read { db -> ([String], Set<String>) in
-            let files = try String.fetchAll(db, sql: "SELECT path FROM files")
-            let deletes = try String.fetchAll(db, sql: "SELECT path FROM outbox WHERE kind = ?", arguments: [OpKind.delete.rawValue])
-            return (files, Set(deletes.map(foldKey)))
+    /// Refuses to relocate a folder that holds non-local (`>1 MiB` / case-clash) notes or non-syncable GitHub files
+    /// (images, PDFs, dotfiles), preventing the folder from being split across two paths on GitHub.
+    private func checkFolderCanRelocate(_ folder: String, activeRows: [FileRow], nonSyncableFolders: [String]) throws {
+        let foldedPrefix = foldKey(folder) + "/"
+        if activeRows.contains(where: { !$0.local && MovePaths.hasPrefix(foldKey($0.path), foldedPrefix) }) {
+            throw FolderProblem.containsOtherFiles
         }
-        let inside = allPaths.filter { $0.hasPrefix(prefix) && !deletingKeys.contains(foldKey($0)) }
-        // Only auto-delete hidden placeholder files here; visible notes go through `requestDelete` for Undo.
-        guard !inside.contains(where: { PathPolicy.isVisible($0) && !FolderPlaceholder.isPlaceholder($0) }) else { return }
+        if nonSyncableFolders.contains(where: { MovePaths.isSameOrInside($0, folder) }) {
+            throw FolderProblem.containsOtherFiles
+        }
+    }
+
+    /// Removes an empty folder (and any `_folder.md` placeholder files inside it) from disk and the journal.
+    /// Refuses if ANY non-placeholder tracked file (visible, hidden `_`-subfolder, or held-back) exists inside.
+    /// Returns the placeholder paths that were deleted (so Undo can restore them if needed).
+    @discardableResult
+    public func removeEmptyOrPlaceholderFolder(_ folder: String) throws -> [String] {
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !cleanFolder.isEmpty, !PathPolicy.isInbox(cleanFolder) else { return [] }
+        let foldedPrefix = foldKey(cleanFolder) + "/"
+        let activePaths = try journal.queue.read { db in try Journal.activeFilePaths(db) }
+        let inside = activePaths.filter { MovePaths.hasPrefix(foldKey($0), foldedPrefix) }
+        // Refuse if ANY non-placeholder tracked file exists (visible, hidden `_`-subfolder, or held-back).
+        guard inside.allSatisfy(FolderPlaceholder.isPlaceholder) else { return [] }
+        var deletedPlaceholders: [String] = []
         for p in inside {
-            try? delete(path: p)
+            try delete(path: p)
+            deletedPlaceholders.append(p)
         }
         let dir = try files.url(for: cleanFolder)
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.removeItem(at: dir)
-        }
+        removeEmptyDirectoryTree(at: dir)
         // Tidy empty parent directories up to `filesRoot`.
         var parentDir = dir.deletingLastPathComponent()
         let rootPath = files.filesRoot.standardizedFileURL.path
@@ -357,26 +515,107 @@ public final class NoteStore: @unchecked Sendable {
             if items.isEmpty { try? FileManager.default.removeItem(at: parentDir) } else { break }
             parentDir = parentDir.deletingLastPathComponent()
         }
+        return deletedPlaceholders
     }
 
-    private func relocateFolderContentsLocally(from source: String, to target: String, allPaths: [String], emptyFolders: [String]) throws {
-        let prefix = source + "/"
-        let notePaths = allPaths.filter { $0.hasPrefix(prefix) }
-        let empties = emptyFolders.filter { sameBytes($0, source) || $0.hasPrefix(prefix) }
-        for oldPath in notePaths {
-            guard let text = try read(oldPath) else { continue }
-            let rebased = MovePaths.rebase(oldPath, from: source, to: target)
-            _ = try save(path: rebased, text: text)
-            try delete(path: oldPath)
+    /// Removes `dir` and any nested empty non-symlink subdirectories only when no files remain inside.
+    private func removeEmptyDirectoryTree(at dir: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dir.path), !LegacyBrainMigration.isSymbolicLink(dir) else { return }
+        guard let children = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return }
+        for child in children {
+            guard let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  vals.isSymbolicLink != true,
+                  vals.isDirectory == true else {
+                // Non-directory file or symlink present: never delete it.
+                return
+            }
+            removeEmptyDirectoryTree(at: child)
+        }
+        let remaining = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? ["x"]
+        if remaining.isEmpty {
+            try? fm.removeItem(at: dir)
+        }
+    }
+
+    private func relocateFolderContentsLocally(
+        from source: String,
+        to target: String,
+        activeRows: [FileRow],
+        allFilePaths: [String],
+        emptyFolders: [String]
+    ) throws {
+        let foldedPrefix = foldKey(source) + "/"
+        let movingRows = activeRows.filter { MovePaths.hasPrefix(foldKey($0.path), foldedPrefix) }
+        let empties = emptyFolders.filter { sameBytes(foldKey($0), foldKey(source)) || MovePaths.hasPrefix(foldKey($0), foldedPrefix) }
+        let time = now()
+        var indexMoves: [(from: String, to: String, text: String, modified: Date?)] = []
+
+        try journal.queue.write { db in
+            // Re-check inside the write transaction and validate every target before mutating anything.
+            let freshActive = try Journal.activeFileRows(db).filter { MovePaths.hasPrefix(foldKey($0.path), foldedPrefix) }
+            if freshActive.contains(where: { !$0.local }) {
+                throw FolderProblem.containsOtherFiles
+            }
+            var plan: [(row: FileRow, op: OutboxOp?, text: String, target: String)] = []
+            var plannedTargets = Set<PathKey>()
+            for row in freshActive {
+                let op = try Journal.op(db, path: row.path)
+                guard op?.kind != .delete else { continue }
+                if op?.inFlight == true { throw FolderProblem.notAllowed }
+                guard let text = (try files.readText(row.path)) ?? op?.content else {
+                    throw FolderProblem.notAllowed
+                }
+                let rebased = nfc(MovePaths.rebaseSegments(row.path, from: source, to: target))
+                guard checkPath(rebased) == nil, FileStore.nameFits(rebased) else {
+                    throw FolderProblem.notAllowed
+                }
+                guard !sameBytes(foldKey(rebased), foldKey(row.path)) else {
+                    throw FolderProblem.alreadyExists
+                }
+                let movingBackToOrigin = op?.movedFrom.map { sameBytes($0, rebased) } ?? false
+                if !movingBackToOrigin {
+                    if try Journal.file(db, rebased) != nil || Self.fileOwner(db, of: rebased) != nil || files.exists(rebased) {
+                        throw FolderProblem.alreadyExists
+                    }
+                }
+                guard plannedTargets.insert(PathKey(foldKey(rebased))).inserted else {
+                    throw FolderProblem.alreadyExists
+                }
+                plan.append((row, op, text, rebased))
+            }
+
+            var movedOnDisk: [(from: String, to: String)] = []
+            do {
+                for item in plan {
+                    let existedOnDisk = files.exists(item.row.path)
+                    let mod = try moveOneInTransaction(db, from: item.row.path, to: item.target, sourceRow: item.row, sourceOp: item.op, text: item.text, time: time)
+                    if existedOnDisk { movedOnDisk.append((item.row.path, item.target)) }
+                    indexMoves.append((item.row.path, item.target, item.text, mod))
+                }
+            } catch {
+                // Roll back any disk moves performed before the failure so disk stays aligned with the rolled-back SQLite tx.
+                for moved in movedOnDisk.reversed() {
+                    if files.exists(moved.to), !files.exists(moved.from) {
+                        try? files.move(moved.to, to: moved.from)
+                    }
+                }
+                throw error
+            }
+        }
+
+        for m in indexMoves {
+            try? index.remove(path: m.from)
+            reindex(m.to, text: m.text, modified: m.modified)
         }
         for empty in empties {
-            let rebased = MovePaths.rebase(empty, from: source, to: target)
+            let rebased = nfc(MovePaths.rebaseSegments(empty, from: source, to: target))
             try? files.createFolder(rebased)
         }
-        if notePaths.isEmpty, empties.isEmpty {
+        if movingRows.isEmpty, empties.isEmpty {
             try files.createFolder(target)
         }
-        try removeEmptyOrPlaceholderFolder(source)
+        _ = try? removeEmptyOrPlaceholderFolder(source)
     }
 
     public enum FolderProblem: Error, Equatable, Sendable {
@@ -384,6 +623,8 @@ public final class NoteStore: @unchecked Sendable {
         /// A name the sync rules refuse: `private`, a leading dot or `_`, or one ending in `.md`.
         case notAllowed
         case alreadyExists
+        /// The folder holds non-syncable files on GitHub (images, PDFs, dotfiles) or held-back notes over 1 MiB.
+        case containsOtherFiles
     }
 
     /// A new folder inside `parent` (empty for the top level). It is on disk at once and shows in the lists. It reaches
@@ -397,11 +638,7 @@ public final class NoteStore: @unchecked Sendable {
         // Empty folders count too. An iPhone's disk tells `Ideas` from `ideas`, so asking the disk is not enough.
         let empty = files.emptyFolders().map { $0 + "/x.md" }
         let tree = try journal.queue.read { db in
-            let active = try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE o.kind IS NULL OR o.kind != ?",
-                arguments: [OpKind.delete.rawValue]
-            )
+            let active = try Journal.activeFilePaths(db)
             return PathIndex(active + empty)
         }
         // The new folder takes the spelling its parents already have on GitHub.
@@ -431,11 +668,7 @@ public final class NoteStore: @unchecked Sendable {
         let empties = files.emptyFolders()
         guard !empties.isEmpty else { return [] }
         let activeKeys = try journal.queue.read { db -> Set<String> in
-            let paths = try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE o.kind IS NULL OR o.kind != ?",
-                arguments: [OpKind.delete.rawValue]
-            )
+            let paths = try Journal.activeFilePaths(db)
             return Set(paths.map(foldKey))
         }
         var added: [String] = []
@@ -453,11 +686,7 @@ public final class NoteStore: @unchecked Sendable {
     /// Folder paths backed by a local `_folder.md` placeholder that is not pending deletion.
     public func activePlaceholderFolders() -> [String] {
         let activePaths = (try? journal.queue.read { db -> [String] in
-            try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE f.local = 1 AND (o.kind IS NULL OR o.kind != ?)",
-                arguments: [OpKind.delete.rawValue]
-            )
+            try Journal.activeFileRows(db).filter(\.local).map(\.path)
         }) ?? []
         let visible = activePaths.filter(PathPolicy.isVisible)
         return FolderPlaceholder.listing(visible).folders
@@ -470,11 +699,7 @@ public final class NoteStore: @unchecked Sendable {
         guard !cleanFolder.isEmpty, !PathPolicy.isInbox(cleanFolder), PathPolicy.canHoldNotes(folder: cleanFolder) else { return }
         let prefix = foldKey(cleanFolder) + "/"
         let hasActiveFile = (try? journal.queue.read { db -> Bool in
-            let paths = try String.fetchAll(
-                db,
-                sql: "SELECT f.path FROM files f LEFT JOIN outbox o ON o.path = f.path WHERE o.kind IS NULL OR o.kind != ?",
-                arguments: [OpKind.delete.rawValue]
-            )
+            let paths = try Journal.activeFilePaths(db)
             return paths.contains { foldKey($0).hasPrefix(prefix) }
         }) ?? false
         guard !hasActiveFile else { return }
@@ -522,9 +747,10 @@ public final class NoteStore: @unchecked Sendable {
     public func delete(path: String) throws {
         let time = now()
         // The copy comes first: if it cannot be made, nothing has been deleted yet.
-        if let op = journal.outbox().first(where: { sameBytes($0.path, path) }), op.kind == .edit,
+        if let op = journal.outbox().first(where: { sameBytes($0.path, path) }),
+           op.kind == .edit || op.kind == .move,
            let text = op.content, !sameDoc(text, journal.file(path)?.baseText) {
-            try keepInTrash(path, text: text, time: time)
+            try keepInTrash(op.movedFrom ?? path, text: text, time: time)
         }
         try journal.queue.write { db in
             var row = try Journal.file(db, path) ?? FileRow(path: path, blobSha: nil)
@@ -541,6 +767,23 @@ public final class NoteStore: @unchecked Sendable {
                     row.diskMtime = nil
                     try Journal.putFile(db, row)
                 }
+            } else if let op, op.kind == .move, let origin = op.movedFrom, !op.inFlight {
+                try Journal.removeOp(db, seq: op.seq)
+                try Journal.resolvePushProblems(db, path: path)
+                try Journal.removeFile(db, path)
+                var originRow = try Journal.file(db, origin) ?? FileRow(path: origin, blobSha: row.blobSha, dirty: true, baseText: row.baseText)
+                if originRow.blobSha != nil {
+                    originRow.dirty = true
+                    if originRow.baseText == nil { originRow.baseText = row.baseText }
+                    originRow.diskSize = nil
+                    originRow.diskMtime = nil
+                    originRow.modified = time
+                    originRow.local = true
+                    try Journal.putFile(db, originRow)
+                    try Journal.upsertOp(db, path: origin, kind: .delete, content: nil, newId: newId(), time: isoTime(time))
+                } else {
+                    try Journal.removeFile(db, origin)
+                }
             } else {
                 if !row.dirty {
                     row.dirty = true
@@ -555,6 +798,41 @@ public final class NoteStore: @unchecked Sendable {
             try files.remove(path)
         }
         try? index.remove(path: path)
+    }
+
+    /// Restores a recently deleted note (Undo): cancels an unpushed `.delete` cleanly when bytes still match GitHub,
+    /// otherwise saves back with `lockName: true` so editing it never silently rewrites its filename.
+    @discardableResult
+    public func restoreDeleted(path: String, text: String) throws -> String {
+        let time = now()
+        var restoredClean = false
+        var restoredMod: Date? = time
+        try journal.queue.write { db in
+            if var row = try Journal.file(db, path),
+               let op = try Journal.op(db, path: path),
+               op.kind == .delete, !op.inFlight,
+               let sha = row.blobSha,
+               sameBytes(GitBlob.sha(text), sha) {
+                try Journal.removeOp(db, seq: op.seq)
+                try Journal.resolvePushProblems(db, path: path)
+                try files.write(path, text)
+                let st = files.stat(path)
+                row.dirty = false
+                row.baseText = nil
+                row.local = true
+                row.lockName = true
+                row.diskSize = st?.size
+                row.diskMtime = st?.mtime
+                try Journal.putFile(db, row)
+                restoredMod = row.modified ?? time
+                restoredClean = true
+            }
+        }
+        if restoredClean {
+            reindex(path, text: text, modified: restoredMod)
+            return path
+        }
+        return try save(path: path, text: text, editingFrom: nil, updateIndex: true, lockName: true)
     }
 
     private func keepInTrash(_ original: String, text: String, time: Date) throws {

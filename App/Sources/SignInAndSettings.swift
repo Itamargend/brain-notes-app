@@ -127,6 +127,9 @@ final class SignInModel {
     }
 
     func cancel() {
+        if let code = displayedCode?.userCode {
+            DeviceCodeClipboard.forget(code)
+        }
         stopRun()
         displayedCode = nil
         step = .start
@@ -869,8 +872,10 @@ enum DeviceCodeClipboard {
                                       options: [.expirationDate: expiresAt, .localOnly: true])
         #else
         let board = NSPasteboard.general
-        board.clearContents()
+        board.prepareForNewContents(with: .currentHostOnly)
         board.setString(code, forType: .string)
+        board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         copied = (board.changeCount, code)
         expiry?.cancel()
         expiry = Task { @MainActor in

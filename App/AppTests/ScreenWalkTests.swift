@@ -1689,9 +1689,11 @@ final class ScreenWalkTests: XCTestCase {
 
         environment?.transport.hold()
         app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
-        // One private repository granted: the notes, at once, with the first sync running behind them.
+        // Unchanged grant lands on the picker for explicit confirmation (`SEC-1`); tapping the repo opens the notes directly.
+        await waitToSee("onboarding.choose")
+        await press("onboarding.pick.alice/private-notes")
         await waitToSee("home.list")
-        assertNoOnboardingOnScreen("one granted repository opens the notes")
+        assertNoOnboardingOnScreen("confirmed repository opens the notes")
         XCTAssertEqual(app.phase, .ready)
         XCTAssertFalse(app.sampleMode)
         XCTAssertTrue(environment?.onboardedFlag ?? false)
@@ -1714,7 +1716,9 @@ final class ScreenWalkTests: XCTestCase {
         await waitUntil("GitHub configure page opened") { self.app.isAwaitingInitialGitHubGrant }
         app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
 
-        // Single private org repo ("acme/team-notes") auto-connects after GitHub return: straight into the notes.
+        // Unchanged grant lands on Choose notes for explicit tap (`SEC-1`), then straight into the notes.
+        await waitToSee("onboarding.choose")
+        await press("onboarding.pick.acme/team-notes")
         await waitToSee("home.list")
         assertNoOnboardingOnScreen("first run")
         XCTAssertEqual(app.signedInUser?.login, "alice")
@@ -2113,5 +2117,66 @@ extension ScreenWalkTests {
 
         await session.engine.stop()
         await session.engine.waitUntilIdle()
+    }
+
+    // MARK: Build 16 Security & Data-Integrity Regressions (DI-1, DI-4, DI-5c)
+
+    func testBatchMoveCaseVariantInboxNeverDeletesNote() async throws {
+        try await start(stack: false, dark: true)
+        _ = try session.store.save(path: "_Inbox/draft.md", text: "# Draft\nkeep me\n")
+        await app.noteSaved()
+
+        let moved = await app.moveNotes(paths: ["_Inbox/draft.md"], toFolder: "_inbox")
+        XCTAssertEqual(moved, ["_Inbox/draft.md"])
+        XCTAssertEqual(try session.store.read("_Inbox/draft.md"), "# Draft\nkeep me\n")
+    }
+
+    func testOpenNoteDeleteFlushesEditsDoesNotResurrectAndHoldsSyncDuringUndo() async throws {
+        try await start(stack: false, dark: true)
+        await session.engine.start()
+        let path = "recipes/lentil-soup.md"
+        let model = NoteEditorModel(path: path, newNoteFolder: nil, isEditing: true)
+        await model.load(app)
+        app.editorAppeared(model)
+
+        // Type inside the 400ms autosave debounce window, then immediately delete the open note.
+        let edited = model.body + "secret spice\n"
+        model.userEdited(edited, app: app)
+        await app.requestDelete(paths: [path])
+
+        // Simulating `.onDisappear -> model.finish(app)` must NOT resurrect the note or push delete during Undo!
+        await model.finish(app)
+        XCTAssertNil(try session.store.read(path), "finish() must not resurrect deleted note")
+        XCTAssertNotNil(app.blackHole, "Undo chip stays active")
+        XCTAssertEqual(session.store.journal.outbox().first { sameBytes($0.path, path) }?.kind, .delete,
+                       "delete remains unpushed during the Undo window")
+
+        // Undo restores the flushed text (including the unsaved `secret spice` edit!).
+        await app.undoBlackHoleDelete()
+        XCTAssertEqual(try session.store.read(path), edited)
+        await session.engine.stop()
+        await session.engine.waitUntilIdle()
+    }
+
+    func testFolderRelocationUpdatesComposeRouteAndDraftDestination() async throws {
+        try await start(stack: false, dark: true)
+        guard case let .success(created) = await app.createFolder(named: "work", in: "") else {
+            return XCTFail("expected folder")
+        }
+        let draftID = UUID()
+        router.content = .folder(created)
+        router.detail = .compose(folder: created, id: draftID)
+        router.path = [.folder(created), .compose(folder: created, id: draftID)]
+        let editor = NoteEditorModel(path: nil, newNoteFolder: created, isEditing: true)
+        await editor.load(app)
+        app.editorAppeared(editor)
+
+        guard case let .success(renamed) = await app.renameFolder(path: created, to: "work-renamed") else {
+            return XCTFail("expected rename")
+        }
+        XCTAssertEqual(renamed, "work-renamed")
+        XCTAssertEqual(router.detail, .compose(folder: "work-renamed", id: draftID))
+        XCTAssertEqual(router.path, [.folder("work-renamed"), .compose(folder: "work-renamed", id: draftID)])
+        XCTAssertEqual(editor.newNoteFolder, "work-renamed")
     }
 }
