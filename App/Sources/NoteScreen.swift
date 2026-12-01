@@ -270,6 +270,7 @@ struct NoteScreen: View {
             } else if model.missing {
                 ContentUnavailableView("This note is gone", systemImage: "note.text.badge.plus",
                                        description: Text("It was deleted or moved. Anything unsynced was kept in Inbox."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 noteTimestampHeader
                 MarkdownTextView(

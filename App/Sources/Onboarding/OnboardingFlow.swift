@@ -250,13 +250,22 @@ private struct FeatureRow: View {
 
 struct ChooseNotesView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @State private var pendingUnsyncedSwitch: DiscoveredRepo?
+    @State private var selectingRepoId: Int64?
 
     private var isSwitchingExistingSession: Bool {
         app.session != nil
     }
 
+    private var currentRepoId: Int64? {
+        guard app.repoIssue == nil else { return nil }
+        return app.session?.repo.repoId
+    }
+
     var body: some View {
         content
+            #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if isSwitchingExistingSession {
@@ -271,11 +280,65 @@ struct ChooseNotesView: View {
                         .accessibilityIdentifier("onboarding.signOut")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await app.refreshDiscovery(autoSelectSinglePrivate: false) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(app.discoveryState == .loading || app.isSelectingRepository)
+                    .accessibilityLabel("Refresh")
+                    .accessibilityIdentifier("onboarding.refreshRepos")
+                }
+            }
+            #endif
+            .confirmationDialog(
+                "Unsynced changes on this device",
+                isPresented: Binding(
+                    get: { pendingUnsyncedSwitch != nil },
+                    set: { if !$0 { pendingUnsyncedSwitch = nil } }
+                )
+            ) {
+                if let repo = pendingUnsyncedSwitch {
+                    Button("Switch to \(repo.name)", role: .destructive) {
+                        pendingUnsyncedSwitch = nil
+                        commitSelection(repo)
+                    }
+                    .accessibilityIdentifier("onboarding.switchRepo.confirm")
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingUnsyncedSwitch = nil
+                }
+            } message: {
+                Text("Some notes on this device haven’t synced to GitHub yet. Switching replaces this local copy; GitHub keeps what’s already synced.")
             }
     }
 
+    private func handleSelect(_ repo: DiscoveredRepo) {
+        guard repo.isPrivate, !app.isSelectingRepository else { return }
+        if isSwitchingExistingSession, let currentRepoId, repo.repoId == currentRepoId {
+            app.cancelRepoSwitch()
+            return
+        }
+        Task {
+            if isSwitchingExistingSession, await app.checkUnsyncedBeforeRepoSwitch() {
+                pendingUnsyncedSwitch = repo
+            } else {
+                commitSelection(repo)
+            }
+        }
+    }
+
+    private func commitSelection(_ repo: DiscoveredRepo) {
+        selectingRepoId = repo.repoId
+        Task {
+            await app.selectRepository(repo, fromSettingsSwitch: isSwitchingExistingSession)
+            selectingRepoId = nil
+        }
+    }
+
     @ViewBuilder private var signedInBanner: some View {
-        if let user = app.signedInUser {
+        if let user = app.signedInUser ?? fallbackSignedInUser {
             Text("Signed in as @\(user.login)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -283,9 +346,30 @@ struct ChooseNotesView: View {
         }
     }
 
+    private var fallbackSignedInUser: GitHubAccount? {
+        guard let login = app.session?.selection?.userLogin,
+              let id = app.session?.selection?.userId else { return nil }
+        return GitHubAccount(id: id, login: login)
+    }
+
     @ViewBuilder private var content: some View {
         switch app.discoveryState {
         case .loading:
+            #if os(macOS)
+            macSheetShell(showsRefresh: false) {
+                VStack(spacing: 14) {
+                    Spacer(minLength: 32)
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Checking your repositories on GitHub…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("onboarding.choose.loading")
+                    Spacer(minLength: 32)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            #else
             OnboardingPage(id: "onboarding.choose") {
                 VStack(spacing: 18) {
                     signedInBanner
@@ -301,7 +385,45 @@ struct ChooseNotesView: View {
             } bottom: {
                 EmptyView()
             }
+            #endif
+
         case let .failed(message):
+            #if os(macOS)
+            macSheetShell(showsRefresh: false) {
+                VStack(spacing: 16) {
+                    Spacer(minLength: 16)
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text("Couldn’t Load Repositories")
+                        .font(.headline)
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("onboarding.choose.error")
+                    VStack(spacing: 10) {
+                        Button("Try again") {
+                            Task { await app.retryDiscovery() }
+                        }
+                        .buttonStyle(.onboarding(.accent))
+                        .accessibilityIdentifier("onboarding.refreshRepos")
+                        Button {
+                            app.openGitHubAppInstall()
+                        } label: {
+                            Label("Choose notes on GitHub", systemImage: "arrow.up.forward.app")
+                        }
+                        .buttonStyle(.onboarding(.quiet))
+                        .accessibilityIdentifier("onboarding.installApp")
+                    }
+                    .padding(.top, 8)
+                    Spacer(minLength: 12)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            #else
             OnboardingPage(id: "onboarding.choose") {
                 VStack(spacing: 16) {
                     signedInBanner
@@ -336,6 +458,8 @@ struct ChooseNotesView: View {
                     .accessibilityIdentifier("onboarding.installApp")
                 }
             }
+            #endif
+
         case let .loaded(result):
             if result.repositories.isEmpty {
                 emptySelectionScreen(isTruncated: result.isTruncated)
@@ -347,6 +471,58 @@ struct ChooseNotesView: View {
 
     /// Nothing granted yet: one line, Choose repositories on GitHub, and Create a new private brain. No extra chrome.
     private func emptySelectionScreen(isTruncated: Bool) -> some View {
+        #if os(macOS)
+        macSheetShell(showsRefresh: true) {
+            VStack(spacing: 16) {
+                Spacer(minLength: 14)
+                Image(systemName: "folder.badge.questionmark")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text("No Repositories Selected Yet")
+                    .font(.headline)
+                    .accessibilityIdentifier("onboarding.access.title")
+                Text("On GitHub, choose ‘Only select repositories’ and pick the private repository for your notes.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("onboarding.installHint")
+                if isTruncated {
+                    Text(DiscoveryResult.truncatedMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("onboarding.truncatedNotice")
+                }
+                if app.awaitingInstallAfterCreate {
+                    Text("Made your new notes? Now choose them on GitHub.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("onboarding.createHint")
+                }
+                VStack(spacing: 10) {
+                    Button {
+                        app.openGitHubAppInstall()
+                    } label: {
+                        Label("Choose repositories on GitHub", systemImage: "arrow.up.forward.app")
+                    }
+                    .buttonStyle(.onboarding(.accent))
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("onboarding.installApp")
+                    Button("Create a new private brain") {
+                        app.openCreateBrain()
+                    }
+                    .buttonStyle(.onboarding(.quiet))
+                    .accessibilityIdentifier("onboarding.createBrain")
+                }
+                .padding(.top, 8)
+                Spacer(minLength: 10)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        #else
         OnboardingPage(id: "onboarding.choose") {
             VStack(spacing: 14) {
                 signedInBanner
@@ -400,34 +576,246 @@ struct ChooseNotesView: View {
                 .accessibilityIdentifier("onboarding.createBrain")
             }
         }
+        #endif
     }
 
     @ViewBuilder
     private func repositoryPickerScreen(_ result: DiscoveryResult) -> some View {
         #if os(iOS)
         List {
-            pickerSections(result)
+            iosPickerSections(result)
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Choose Notes")
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("onboarding.choose")
         #else
-        Form {
-            pickerSections(result)
+        macSheetShell(showsRefresh: true) {
+            VStack(alignment: .leading, spacing: 18) {
+                if result.isTruncated {
+                    Text(DiscoveryResult.truncatedMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.orange.opacity(0.12))
+                        )
+                        .accessibilityIdentifier("onboarding.truncatedNotice")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(result.privateRepositories.isEmpty ? "Repositories" : "Private Notes")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    ChooseNotesCard {
+                        let priv = result.privateRepositories
+                        let pub = result.publicRepositories
+                        ForEach(Array(priv.enumerated()), id: \.element.id) { idx, repo in
+                            ChooseNotesRepoButton(
+                                repo: repo,
+                                isCurrent: currentRepoId == repo.repoId,
+                                isSelecting: selectingRepoId == repo.repoId && app.isSelectingRepository,
+                                isDisabled: app.isSelectingRepository
+                            ) {
+                                handleSelect(repo)
+                            }
+                            .accessibilityIdentifier("onboarding.pick.\(repo.slug)")
+                            if idx < priv.count - 1 || !pub.isEmpty {
+                                Divider().padding(.leading, 56)
+                            }
+                        }
+                        ForEach(Array(pub.enumerated()), id: \.element.id) { idx, repo in
+                            ChooseNotesRepoRow(
+                                repo: repo,
+                                isCurrent: false,
+                                isSelecting: false,
+                                isHovered: false
+                            )
+                            .opacity(0.65)
+                            .accessibilityIdentifier("onboarding.public.\(repo.slug)")
+                            if idx < pub.count - 1 {
+                                Divider().padding(.leading, 56)
+                            }
+                        }
+                    }
+
+                    Text(pickerFooter(for: result))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("onboarding.installHint")
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("GitHub Access")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    ChooseNotesCard {
+                        ChooseNotesActionRow(
+                            title: "Manage repositories on GitHub",
+                            systemImage: "slider.horizontal.3",
+                            trailingSymbol: "arrow.up.forward"
+                        ) {
+                            app.openGitHubAppInstall()
+                        }
+                        .accessibilityIdentifier("onboarding.installApp")
+
+                        Divider().padding(.leading, 44)
+
+                        ChooseNotesActionRow(
+                            title: "Create a new private brain",
+                            systemImage: "plus.circle",
+                            trailingSymbol: "arrow.up.forward"
+                        ) {
+                            app.openCreateBrain()
+                        }
+                        .accessibilityIdentifier("onboarding.createBrain")
+                    }
+
+                    if app.awaitingInstallAfterCreate {
+                        Label("Made your new notes? Open Manage repositories on GitHub to select them.", systemImage: "checkmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .accessibilityIdentifier("onboarding.createHint")
+                    }
+                }
+            }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Choose Notes")
-        .accessibilityIdentifier("onboarding.choose")
         #endif
     }
 
+    #if os(macOS)
+    private func macSheetShell<Body: View>(showsRefresh: Bool, @ViewBuilder body: () -> Body) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image("BrainMark")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                    }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Choose Notes")
+                        .font(.title3.weight(.semibold))
+                    if let user = app.signedInUser ?? fallbackSignedInUser {
+                        Text("Signed in as @\(user.login)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("onboarding.signedInAs")
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if showsRefresh {
+                    Button {
+                        Task { await app.refreshDiscovery(autoSelectSinglePrivate: false) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Circle()
+                                    .fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.06))
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(app.discoveryState == .loading || app.isSelectingRepository)
+                    .help("Refresh repositories")
+                    .accessibilityLabel("Refresh")
+                    .accessibilityIdentifier("onboarding.refreshRepos")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+
+            Divider().opacity(0.6)
+
+            ScrollView {
+                body()
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            Divider().opacity(0.6)
+
+            HStack(spacing: 10) {
+                if app.isPollingInstallations || app.isSelectingRepository {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(app.isSelectingRepository ? "Connecting notes…" : "Waiting for GitHub…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("onboarding.installPolling")
+                }
+                Spacer(minLength: 8)
+                if isSwitchingExistingSession {
+                    Button("Cancel") {
+                        app.cancelRepoSwitch()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("onboarding.cancelSwitch")
+                } else {
+                    Button("Sign out") {
+                        Task { await app.signOutAndWipe() }
+                    }
+                    .accessibilityIdentifier("onboarding.signOut")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding.choose")
+    }
+    #endif
+
+    #if os(iOS)
     @ViewBuilder
-    private func pickerSections(_ result: DiscoveryResult) -> some View {
-        if let user = app.signedInUser {
+    private func iosPickerSections(_ result: DiscoveryResult) -> some View {
+        if let user = app.signedInUser ?? fallbackSignedInUser {
             Section {
-                Text("Signed in as @\(user.login)")
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("onboarding.signedInAs")
+                HStack(spacing: 12) {
+                    Image("BrainMark")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 30, height: 30)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        }
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("GitHub Account")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Signed in as @\(user.login)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("onboarding.signedInAs")
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
 
@@ -443,17 +831,31 @@ struct ChooseNotesView: View {
         Section {
             ForEach(result.privateRepositories) { repo in
                 Button {
-                    Task { await app.selectRepository(repo, fromSettingsSwitch: isSwitchingExistingSession) }
+                    handleSelect(repo)
                 } label: {
-                    RepoPickerRow(repo: repo)
+                    ChooseNotesRepoRow(
+                        repo: repo,
+                        isCurrent: currentRepoId == repo.repoId,
+                        isSelecting: selectingRepoId == repo.repoId && app.isSelectingRepository,
+                        isHovered: false,
+                        insetPadding: false
+                    )
                 }
+                .buttonStyle(.plain)
                 .disabled(app.isSelectingRepository)
                 .accessibilityIdentifier("onboarding.pick.\(repo.slug)")
             }
             ForEach(result.publicRepositories) { repo in
-                RepoPickerRow(repo: repo)
-                    .disabled(true)
-                    .accessibilityIdentifier("onboarding.public.\(repo.slug)")
+                ChooseNotesRepoRow(
+                    repo: repo,
+                    isCurrent: false,
+                    isSelecting: false,
+                    isHovered: false,
+                    insetPadding: false
+                )
+                .opacity(0.65)
+                .disabled(true)
+                .accessibilityIdentifier("onboarding.public.\(repo.slug)")
             }
         } header: {
             Text(result.privateRepositories.isEmpty ? "Repositories" : "Private Notes")
@@ -462,26 +864,23 @@ struct ChooseNotesView: View {
                 .accessibilityIdentifier("onboarding.installHint")
         }
 
-        Section {
+        Section("GitHub Access") {
             Button {
                 app.openGitHubAppInstall()
             } label: {
-                Label("Choose repositories on GitHub", systemImage: "arrow.up.forward.app")
+                Label("Manage repositories on GitHub", systemImage: "slider.horizontal.3")
             }
             .accessibilityIdentifier("onboarding.installApp")
 
-            Button("Create a new private brain") {
+            Button {
                 app.openCreateBrain()
+            } label: {
+                Label("Create a new private brain", systemImage: "plus.circle")
             }
             .accessibilityIdentifier("onboarding.createBrain")
 
-            Button("Refresh") {
-                Task { await app.refreshDiscovery(autoSelectSinglePrivate: false) }
-            }
-            .accessibilityIdentifier("onboarding.refreshRepos")
-
             if app.awaitingInstallAfterCreate {
-                Label("Made your new notes? Now tap Choose repositories on GitHub and pick them.", systemImage: "checkmark.circle")
+                Label("Made your new notes? Tap Manage repositories on GitHub and pick them.", systemImage: "checkmark.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("onboarding.createHint")
@@ -498,6 +897,7 @@ struct ChooseNotesView: View {
             }
         }
     }
+    #endif
 
     private func pickerFooter(for result: DiscoveryResult) -> String {
         if result.privateRepositories.isEmpty {
@@ -506,38 +906,172 @@ struct ChooseNotesView: View {
         if result.hasAllRepositoriesGrant {
             return "GitHub granted access to all repositories. Pick the private notes for this device, or limit access on GitHub to only select repositories."
         }
-        return "On GitHub, choose ‘Only select repositories’ and pick your notes."
+        if isSwitchingExistingSession {
+            return "Pick a repository to switch immediately. Need another repository? Add it under GitHub Access below."
+        }
+        return "Choose a private repository to sync with this device."
     }
 }
 
-private struct RepoPickerRow: View {
+#if os(macOS)
+private struct ChooseNotesCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(scheme == .dark ? 0.055 : 0.035))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.1 : 0.08), lineWidth: 0.75)
+        }
+    }
+}
+
+private struct ChooseNotesRepoButton: View {
     let repo: DiscoveredRepo
+    let isCurrent: Bool
+    let isSelecting: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ChooseNotesRepoRow(
+                repo: repo,
+                isCurrent: isCurrent,
+                isSelecting: isSelecting,
+                isHovered: hovered && !isDisabled
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovered = $0 }
+    }
+}
+
+private struct ChooseNotesActionRow: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let systemImage: String
+    let trailingSymbol: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color("AccentColor"))
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Image(systemName: trailingSymbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(hovered ? .secondary : .tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovered ? Color.primary.opacity(scheme == .dark ? 0.07 : 0.045) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+#endif
+
+private struct ChooseNotesRepoRow: View {
+    @Environment(\.colorScheme) private var scheme
+    let repo: DiscoveredRepo
+    let isCurrent: Bool
+    let isSelecting: Bool
+    let isHovered: Bool
+    var insetPadding: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Image(systemName: repo.isPrivate ? "lock.fill" : "globe")
-                    .foregroundStyle(repo.isPrivate ? Color("AccentColor") : Color.secondary)
-                    .accessibilityHidden(true)
-                Text(repo.slug)
-                    .font(.body.monospaced())
-                    .foregroundStyle(repo.isPrivate ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(badgeBackground)
+                        .frame(width: 32, height: 32)
+                    Image(systemName: repo.isPrivate ? "lock.fill" : "globe")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(badgeForeground)
+                }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(repo.name)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(repo.isPrivate ? .primary : .secondary)
+                        .lineLimit(1)
+                    Text("\(repo.owner) · \(repo.isPrivate ? "Private" : "Public")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
                 Spacer(minLength: 8)
-                Text(repo.isPrivate ? "Private" : "Public")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+
+                if isSelecting {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if isCurrent {
+                    HStack(spacing: 6) {
+                        Text("Current")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color("AccentColor"))
+                    }
+                } else if repo.isPrivate {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isHovered ? .secondary : .tertiary)
+                        .accessibilityHidden(true)
+                }
             }
             if !repo.isPrivate {
                 Text(RepoTarget.publicRepoMessage)
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 44)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, insetPadding ? 14 : 0)
+        .padding(.vertical, insetPadding ? 11 : 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isHovered && insetPadding ? Color.primary.opacity(scheme == .dark ? 0.07 : 0.045) : Color.clear)
         .contentShape(Rectangle())
+    }
+
+    private var badgeBackground: Color {
+        guard repo.isPrivate else { return Color.secondary.opacity(0.14) }
+        if isCurrent { return Color("AccentColor") }
+        return Color("AccentColor").opacity(scheme == .dark ? 0.2 : 0.14)
+    }
+
+    private var badgeForeground: Color {
+        guard repo.isPrivate else { return .secondary }
+        if isCurrent { return .white }
+        return Color("AccentColor")
     }
 }
 

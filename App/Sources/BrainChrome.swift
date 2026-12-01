@@ -106,7 +106,7 @@ private struct MacSurfaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scrollContentBackground(.hidden)
-            .background(MacNotesPalette.color(surface.macRole, scheme))
+            .background(MacNotesPalette.color(surface.macRole, scheme).ignoresSafeArea())
             .foregroundStyle(scheme == .dark ? Color.white : Color.primary)
             .background(MacListAppearance(dark: scheme == .dark))
     }

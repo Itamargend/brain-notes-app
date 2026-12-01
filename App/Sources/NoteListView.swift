@@ -361,44 +361,7 @@ struct NoteListView: View {
             Divider()
             #endif
 
-            Menu {
-                sortOptionButton("Default (Date Edited)", field: .defaultEdited)
-                sortOptionButton("Date Edited", field: .dateEdited)
-                sortOptionButton("Date Created", field: .dateCreated)
-                sortOptionButton("Title", field: .title)
-
-                Divider()
-
-                if prefs.sortBy.usesTitleOrder {
-                    directionButton("A to Z", isSelected: prefs.titleAscending) {
-                        app.updateListPreferences { $0.titleAscending = true }
-                    }
-                    directionButton("Z to A", isSelected: !prefs.titleAscending) {
-                        app.updateListPreferences { $0.titleAscending = false }
-                    }
-                } else {
-                    directionButton("Newest First", isSelected: prefs.newestFirst) {
-                        app.updateListPreferences { $0.newestFirst = true }
-                    }
-                    directionButton("Oldest First", isSelected: !prefs.newestFirst) {
-                        app.updateListPreferences { $0.newestFirst = false }
-                    }
-                }
-            } label: {
-                Label("Sort By", systemImage: "arrow.up.arrow.down")
-            }
-
-            Menu {
-                directionButton("On", isSelected: prefs.groupByDate) {
-                    app.updateListPreferences { $0.groupByDate = true }
-                }
-                directionButton("Off", isSelected: !prefs.groupByDate) {
-                    app.updateListPreferences { $0.groupByDate = false }
-                }
-            } label: {
-                Label("Group By Date", systemImage: "calendar")
-            }
-            .disabled(prefs.sortBy.usesTitleOrder)
+            NoteListSortAndGroupMenus()
 
             if !isAllNotes, !PathPolicy.isInbox(folder) {
                 Divider()
@@ -415,34 +378,122 @@ struct NoteListView: View {
         .accessibilityIdentifier("list.more")
     }
 
-    private func sortOptionButton(_ label: String, field: NoteSortField) -> some View {
-        Button {
-            app.updateListPreferences { p in
-                p.sortBy = field
-                if field == .defaultEdited {
-                    p.newestFirst = true
+    @ViewBuilder
+    private var listContent: some View {
+        #if os(macOS)
+        if !router.usesStack {
+            macListContent
+        } else {
+            phoneListContent
+        }
+        #else
+        phoneListContent
+        #endif
+    }
+
+    #if os(macOS)
+    private var macListContent: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !sortedPinnedNotes.isEmpty {
+                    macPinnedSectionHeader
+                    if !prefs.pinnedCollapsed {
+                        macNoteSectionRows(sortedPinnedNotes)
+                    }
+                }
+                if usesDateBuckets {
+                    ForEach(dateBuckets) { bucket in
+                        macSectionHeader(bucket.title)
+                        macNoteSectionRows(bucket.notes)
+                    }
+                } else if !sortedUnpinnedNotes.isEmpty {
+                    macSectionHeader("Notes")
+                    macNoteSectionRows(sortedUnpinnedNotes)
                 }
             }
-        } label: {
-            if prefs.sortBy == field {
-                Label(label, systemImage: "checkmark")
-            } else {
-                Text(label)
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 16)
+        }
+        .animation(.snappy(duration: 0.28, extraBounce: 0.02), value: notes.map { "\($0.path):\($0.isPinned)" })
+        .brainBlackList()
+        .overlay {
+            if loaded, notes.isEmpty {
+                ContentUnavailableView(
+                    "No notes",
+                    systemImage: "note.text",
+                    description: Text(isAllNotes ? "Create a note to get started." : "Click New Note to start writing in this folder.")
+                )
             }
         }
     }
 
-    private func directionButton(_ label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if isSelected {
-                Label(label, systemImage: "checkmark")
-            } else {
-                Text(label)
+    private var macPinnedSectionHeader: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    app.updateListPreferences { $0.pinnedCollapsed.toggle() }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Pinned")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: prefs.pinnedCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("list.pinned.toggle")
+
+            Divider()
+                .padding(.horizontal, 10)
+                .opacity(0.45)
         }
     }
 
-    private var listContent: some View {
+    private func macSectionHeader(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+            Divider()
+                .padding(.horizontal, 10)
+                .opacity(0.45)
+        }
+    }
+
+    @ViewBuilder
+    private func macNoteSectionRows(_ items: [IndexedNote]) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, note in
+            let currentSelected = app.isNoteSelected(note.path, detailRoute: router.detail)
+            let nextSelected = index + 1 < items.count
+                ? app.isNoteSelected(items[index + 1].path, detailRoute: router.detail)
+                : false
+
+            rowForNote(note)
+                .padding(.vertical, 1)
+
+            if index + 1 < items.count, !currentSelected, !nextSelected {
+                Divider()
+                    .padding(.leading, 18)
+                    .padding(.trailing, 10)
+                    .opacity(0.45)
+            }
+        }
+    }
+    #endif
+
+    private var phoneListContent: some View {
         List {
             if router.usesStack, !isSelectingNotes, !subfolders.isEmpty {
                 Section("Folders") {
@@ -633,6 +684,82 @@ struct NoteListView: View {
     #endif
 }
 
+/// Shared Sort By and Group By Date submenus used by both the folder toolbar More menu
+/// and macOS sidebar smart-folder hover menus.
+struct NoteListSortAndGroupMenus: View {
+    @Environment(AppModel.self) private var app
+
+    private var prefs: ListPreferences { app.listPreferences }
+
+    var body: some View {
+        Menu {
+            sortOptionButton("Default (Date Edited)", field: .defaultEdited)
+            sortOptionButton("Date Edited", field: .dateEdited)
+            sortOptionButton("Date Created", field: .dateCreated)
+            sortOptionButton("Title", field: .title)
+
+            Divider()
+
+            if prefs.sortBy.usesTitleOrder {
+                directionButton("A to Z", isSelected: prefs.titleAscending) {
+                    app.updateListPreferences { $0.titleAscending = true }
+                }
+                directionButton("Z to A", isSelected: !prefs.titleAscending) {
+                    app.updateListPreferences { $0.titleAscending = false }
+                }
+            } else {
+                directionButton("Newest First", isSelected: prefs.newestFirst) {
+                    app.updateListPreferences { $0.newestFirst = true }
+                }
+                directionButton("Oldest First", isSelected: !prefs.newestFirst) {
+                    app.updateListPreferences { $0.newestFirst = false }
+                }
+            }
+        } label: {
+            Label("Sort By", systemImage: "arrow.up.arrow.down")
+        }
+
+        Menu {
+            directionButton("On", isSelected: prefs.groupByDate) {
+                app.updateListPreferences { $0.groupByDate = true }
+            }
+            directionButton("Off", isSelected: !prefs.groupByDate) {
+                app.updateListPreferences { $0.groupByDate = false }
+            }
+        } label: {
+            Label("Group By Date", systemImage: "calendar")
+        }
+        .disabled(prefs.sortBy.usesTitleOrder)
+    }
+
+    private func sortOptionButton(_ label: String, field: NoteSortField) -> some View {
+        Button {
+            app.updateListPreferences { p in
+                p.sortBy = field
+                if field == .defaultEdited {
+                    p.newestFirst = true
+                }
+            }
+        } label: {
+            if prefs.sortBy == field {
+                Label(label, systemImage: "checkmark")
+            } else {
+                Text(label)
+            }
+        }
+    }
+
+    private func directionButton(_ label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if isSelected {
+                Label(label, systemImage: "checkmark")
+            } else {
+                Text(label)
+            }
+        }
+    }
+}
+
 private extension View {
     func noteListStyle() -> some View {
         #if os(iOS)
@@ -700,29 +827,42 @@ struct NoteLinkRow: View {
     }
 
     var body: some View {
-        // Menu+preview on the row content — NOT on the NavigationLink wrapper.
-        // Attaching a contextMenu preview to RouteLink/NavigationLink crashed on long-press.
+        // iPhone: Menu+preview on the row content inside NavigationLink (attaching to NavigationLink crashed on long-press).
+        // Mac: Menu+preview outside the pill modifier so right-click hits the full card and illuminates the exact inner border.
         Group {
             if router.usesStack {
                 RouteLink(.note(note.path)) {
                     rowWithContextMenu
                 }
+                .accessibilityIdentifier("note.\(note.path)")
+                .swipeActions(edge: .leading, allowsFullSwipe: true) { swipePinButton.tint(.orange) }
+                .swipeActions(edge: .trailing) { swipeDeleteButton }
             } else {
                 Button(action: handleMacRowClick) {
                     HStack(spacing: 0) {
-                        rowWithContextMenu
+                        NoteRow(note: note, status: app.status(of: note.path))
+                            .environment(\.bnNoteShowsFolderSubtitle, showsFolderSubtitle)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .modifier(MacSelectionPillModifier(selectionState: macSelectionState, isSidebar: false))
+                .accessibilityIdentifier("note.\(note.path)")
                 .accessibilityAddTraits(isSelectedOnMac ? .isSelected : [])
+                .modifier(MacSelectionPillModifier(
+                    selectionState: macSelectionState,
+                    isSidebar: false,
+                    contextRowID: "note:\(note.path)",
+                    inList: false
+                ))
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contextMenu {
+                    contextMenuItems
+                } preview: {
+                    NotePeekPreview(note: note)
+                }
             }
         }
-        .accessibilityIdentifier("note.\(note.path)")
-        .swipeActions(edge: .leading, allowsFullSwipe: true) { swipePinButton.tint(.orange) }
-        .swipeActions(edge: .trailing) { swipeDeleteButton }
     }
 
     private var rowWithContextMenu: some View {
@@ -1121,19 +1261,47 @@ extension NoteSyncStatus {
 /// Search over the local index: Hebrew and English, offline.
 struct SearchResultsView: View {
     @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
     @Environment(\.bnRowSelectionState) private var selectionState
     let query: String
     @State private var hits: [SearchHit] = []
     @State private var searched = false
 
     var body: some View {
-        List(hits) { hit in
-            RouteLink(.note(hit.path), pane: .list) {
-                SearchResultRow(hit: hit)
+        Group {
+            #if os(macOS)
+            if !router.usesStack {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+                            let currentSelected = router.detail == .note(hit.path)
+                            let nextSelected = index + 1 < hits.count && router.detail == .note(hits[index + 1].path)
+
+                            RouteLink(.note(hit.path), pane: .list, contextRowID: nil, inList: false) {
+                                SearchResultRow(hit: hit)
+                            }
+                            .accessibilityIdentifier("search.\(hit.path)")
+                            .padding(.vertical, 1)
+
+                            if index + 1 < hits.count, !currentSelected, !nextSelected {
+                                Divider()
+                                    .padding(.leading, 18)
+                                    .padding(.trailing, 10)
+                                    .opacity(0.45)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+                .brainBlackList()
+            } else {
+                phoneSearchList
             }
-            .accessibilityIdentifier("search.\(hit.path)")
+            #else
+            phoneSearchList
+            #endif
         }
-        .noteListStyle()
         .overlay {
             if searched, hits.isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -1150,6 +1318,16 @@ struct SearchResultsView: View {
             hits = found
             searched = true
         }
+    }
+
+    private var phoneSearchList: some View {
+        List(hits) { hit in
+            RouteLink(.note(hit.path), pane: .list) {
+                SearchResultRow(hit: hit)
+            }
+            .accessibilityIdentifier("search.\(hit.path)")
+        }
+        .noteListStyle()
     }
 }
 

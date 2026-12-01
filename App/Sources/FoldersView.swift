@@ -74,7 +74,110 @@ struct FoldersView: View {
         .environment(\.bnRequestShareNote, { payload in sharingPayload = payload })
     }
 
+    @ViewBuilder
     private var list: some View {
+        #if os(macOS)
+        if !router.usesStack {
+            macSidebarList
+        } else {
+            phoneList
+        }
+        #else
+        phoneList
+        #endif
+    }
+
+    #if os(macOS)
+    private var macSidebarList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                if app.snapshot.attention > 0 {
+                    RouteLink(.attention, contextRowID: nil, inList: false) {
+                        CountRow(
+                            title: "Needs attention",
+                            systemImage: "exclamationmark.circle.fill",
+                            tint: .red,
+                            count: app.snapshot.attention,
+                            leadingChevronSpace: true
+                        )
+                    }
+                    .accessibilityIdentifier("home.attention")
+                    .padding(.bottom, 6)
+                }
+
+                MacSidebarSectionHeader(title: "Notes")
+
+                MacSidebarSmartRow(
+                    route: .allNotes,
+                    rowID: "smart:allNotes",
+                    title: "All Notes",
+                    systemImage: "folder",
+                    count: app.noteCount,
+                    accessibilityID: "home.allNotes",
+                    onNewFolder: { namingFolder = true }
+                )
+
+                MacSidebarSmartRow(
+                    route: .inbox,
+                    rowID: "smart:inbox",
+                    title: "Inbox",
+                    systemImage: "tray",
+                    count: app.inboxCount,
+                    accessibilityID: "home.inbox",
+                    onNewFolder: { namingFolder = true }
+                )
+
+                MacSidebarSmartRow(
+                    route: .rootNotes,
+                    rowID: "smart:rootNotes",
+                    title: "Notes",
+                    systemImage: "note.text",
+                    count: app.rootNotes.count,
+                    accessibilityID: "home.rootNotes",
+                    onNewFolder: { namingFolder = true }
+                )
+
+                if !app.folders.isEmpty {
+                    MacSidebarSectionHeader(title: "Folders")
+                        .padding(.top, 10)
+                    ForEach(app.folders) { node in
+                        FolderRow(node: node, depth: 0)
+                    }
+                }
+
+                if app.noteCount == 0, !app.snapshot.state.isBusy {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Write your first note", systemImage: "square.and.pencil")
+                            .font(.headline)
+                        Text("Your private notes space is empty and ready. Write a note here and Brain Notes will save it to GitHub.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Write First Note") {
+                            router.open(.compose(folder: nil, id: UUID()))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("home.firstNote")
+                    }
+                    .padding(12)
+                    .padding(.top, 8)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        }
+        .brainSurface(.sidebar)
+        .overlay {
+            if app.folders.isEmpty, app.rootNotes.isEmpty, app.inboxCount == 0, app.snapshot.state.isBusy {
+                ProgressView("Getting your notes")
+            }
+        }
+        .accessibilityIdentifier("home.list")
+    }
+    #endif
+
+    private var phoneList: some View {
         List {
             if app.snapshot.attention > 0 {
                 Section {
@@ -189,8 +292,9 @@ struct CountRow: View {
     let systemImage: String
     var tint: Color = .accentColor
     let count: Int
+    var leadingChevronSpace: Bool = false
     /// The icon column grows with the text, so titles stay lined up at large sizes.
-    @ScaledMetric private var iconWidth: CGFloat = 24
+    @ScaledMetric private var iconWidth: CGFloat = 22
 
     private var activeSelected: Bool {
         selectionState == .activeAccent
@@ -207,7 +311,10 @@ struct CountRow: View {
     }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
+            if leadingChevronSpace {
+                Spacer().frame(width: 12)
+            }
             // The title says it: VoiceOver would otherwise read "tray, Inbox" or "folder, Projects".
             Image(systemName: systemImage)
                 .foregroundStyle(activeSelected ? Color.white : tint)
@@ -217,7 +324,7 @@ struct CountRow: View {
                 .fontWeight(activeSelected ? .medium : .regular)
                 .foregroundStyle(titleInk)
                 .lineLimit(1)
-            Spacer()
+            Spacer(minLength: 4)
             Text(count, format: .number)
                 .foregroundStyle(countInk)
                 .monospacedDigit()
@@ -226,10 +333,252 @@ struct CountRow: View {
     }
 }
 
-/// A folder, with its subfolders in a disclosure group.
+#if os(macOS)
+private struct MacSidebarSectionHeader: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(scheme == .dark ? Color.white.opacity(0.45) : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Reusable macOS sidebar row with optional disclosure chevron, hover-revealed `•••` action menu,
+/// focus-aware continuous pill fill, and exact inner-border context-menu highlight.
+private struct MacSidebarRow<MenuContent: View>: View {
+    @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
+    @Environment(\.colorScheme) private var scheme
+
+    let route: Route
+    let rowID: String
+    let title: String
+    let systemImage: String
+    var tint: Color = .accentColor
+    let count: Int
+    var depth: Int = 0
+    var hasChildren: Bool = false
+    var isExpanded: Bool = false
+    var onToggleExpand: (() -> Void)? = nil
+    let rowAccessibilityIdentifier: String
+    let moreButtonIdentifier: String
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    @State private var isHovered = false
+    @ScaledMetric private var iconWidth: CGFloat = 20
+
+    private var isSelected: Bool {
+        router.content == route || router.detail == route
+    }
+
+    private var selectionState: RowSelectionState {
+        guard isSelected else { return .none }
+        return app.activePane == .sidebar ? .activeAccent : .inactiveNeutral
+    }
+
+    private var activeSelected: Bool {
+        selectionState == .activeAccent
+    }
+
+    private var showsMoreButton: Bool {
+        isHovered || MacContextMenuTracker.shared.activeMoreMenuRowID == rowID
+    }
+
+    private var titleInk: Color {
+        if activeSelected { return .white }
+        return scheme == .dark ? Color.white.opacity(0.93) : Color.primary
+    }
+
+    private var countInk: Color {
+        if activeSelected { return Color.white.opacity(0.9) }
+        return scheme == .dark ? Color.white.opacity(0.55) : Color.secondary
+    }
+
+    private var activePillBlue: Color {
+        scheme == .dark ? Color(red: 0.25, green: 0.46, blue: 0.82) : Color.accentColor
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if depth > 0 {
+                Spacer().frame(width: CGFloat(depth) * 14)
+            }
+
+            if hasChildren, let onToggleExpand {
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        onToggleExpand()
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(activeSelected ? Color.white.opacity(0.9) : (scheme == .dark ? Color.white.opacity(0.5) : Color.secondary))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Collapse \(title)" : "Expand \(title)")
+            } else {
+                Spacer().frame(width: 14)
+            }
+
+            Button {
+                selectRow()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: systemImage)
+                        .foregroundStyle(activeSelected ? Color.white : tint)
+                        .frame(width: iconWidth)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .fontWeight(activeSelected ? .medium : .regular)
+                        .foregroundStyle(titleInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(count)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier(rowAccessibilityIdentifier)
+
+            ZStack(alignment: .trailing) {
+                if showsMoreButton {
+                    Menu {
+                        menuContent()
+                    } label: {
+                        moreIcon
+                            .frame(width: 20, height: 18)
+                            .contentShape(Circle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Actions for \(title)")
+                    .accessibilityIdentifier(moreButtonIdentifier)
+                } else {
+                    Text(count, format: .number)
+                        .font(.subheadline)
+                        .foregroundStyle(countInk)
+                        .monospacedDigit()
+                        .frame(height: 18)
+                        .onTapGesture { selectRow() }
+                }
+            }
+            .frame(minWidth: 20, alignment: .trailing)
+        }
+        .modifier(MacSelectionPillModifier(
+            selectionState: selectionState,
+            isSidebar: true,
+            contextRowID: rowID,
+            inList: false
+        ))
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                MacContextMenuTracker.shared.hoveredSidebarRowID = rowID
+            } else if MacContextMenuTracker.shared.hoveredSidebarRowID == rowID {
+                MacContextMenuTracker.shared.hoveredSidebarRowID = nil
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var moreIcon: some View {
+        if activeSelected {
+            ZStack {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 15, height: 15)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(activePillBlue)
+            }
+        } else {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(scheme == .dark ? Color.white.opacity(0.68) : Color.secondary)
+        }
+    }
+
+    private func selectRow() {
+        app.activePane = .sidebar
+        app.macSearchQuery = ""
+        router.open(route)
+    }
+}
+
+private struct MacSidebarSmartRow: View {
+    @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
+
+    let route: Route
+    let rowID: String
+    let title: String
+    let systemImage: String
+    let count: Int
+    let accessibilityID: String
+    let onNewFolder: () -> Void
+
+    var body: some View {
+        MacSidebarRow(
+            route: route,
+            rowID: rowID,
+            title: title,
+            systemImage: systemImage,
+            count: count,
+            rowAccessibilityIdentifier: accessibilityID,
+            moreButtonIdentifier: "sidebar.more.\(rowID)"
+        ) {
+            smartMenuItems
+        }
+        .contextMenu {
+            smartMenuItems
+        }
+    }
+
+    @ViewBuilder
+    private var smartMenuItems: some View {
+        Button {
+            app.clearNoteSelection()
+            app.activePane = .editor
+            router.open(.compose(folder: nil, id: UUID()))
+        } label: {
+            Label("New Note", systemImage: "square.and.pencil")
+        }
+
+        Divider()
+
+        NoteListSortAndGroupMenus()
+
+        Divider()
+
+        Button {
+            onNewFolder()
+        } label: {
+            Label("New Folder…", systemImage: "folder.badge.plus")
+        }
+    }
+}
+#endif
+
+/// A folder, with its subfolders in a disclosure group (iOS) or custom expandable tree row (macOS).
 struct FolderRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(Router.self) private var router
     let node: FolderNode
+    var depth: Int = 0
     @State private var confirmDelete = false
     @State private var namingSubfolder = false
     @State private var renamingFolder = false
@@ -242,17 +591,21 @@ struct FolderRow: View {
         SearchIndex.folder(of: node.path)
     }
 
+    private var isExpandedOnMac: Bool {
+        app.expandedSidebarFolders.contains(node.path)
+    }
+
     var body: some View {
         Group {
-            if node.children.isEmpty {
-                link
+            #if os(macOS)
+            if !router.usesStack {
+                macFolderBranch
             } else {
-                DisclosureGroup {
-                    ForEach(node.children) { FolderRow(node: $0) }
-                } label: {
-                    link
-                }
+                phoneFolderBranch
             }
+            #else
+            phoneFolderBranch
+            #endif
         }
         .newFolderPrompt(isPresented: $namingSubfolder, parent: node.path)
         .alert("Rename Folder", isPresented: $renamingFolder) {
@@ -299,53 +652,119 @@ struct FolderRow: View {
         .task(id: node.path) { await loadPeekNotes() }
     }
 
+    #if os(macOS)
+    @ViewBuilder
+    private var macFolderBranch: some View {
+        MacSidebarRow(
+            route: .folder(node.path),
+            rowID: "folder:\(node.path)",
+            title: node.name,
+            systemImage: "folder",
+            count: node.totalCount,
+            depth: depth,
+            hasChildren: !node.children.isEmpty,
+            isExpanded: isExpandedOnMac,
+            onToggleExpand: {
+                if app.expandedSidebarFolders.contains(node.path) {
+                    app.expandedSidebarFolders.remove(node.path)
+                } else {
+                    app.expandedSidebarFolders.insert(node.path)
+                }
+            },
+            rowAccessibilityIdentifier: "folder.\(node.path)",
+            moreButtonIdentifier: "folder.more.\(node.path)"
+        ) {
+            folderMenuItems
+        }
+        .contextMenu {
+            folderMenuItems
+        } preview: {
+            FolderPeekPreview(node: node, notes: peekNotes)
+        }
+
+        if isExpandedOnMac, !node.children.isEmpty {
+            ForEach(node.children) { child in
+                FolderRow(node: child, depth: depth + 1)
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var phoneFolderBranch: some View {
+        if node.children.isEmpty {
+            link
+        } else {
+            DisclosureGroup {
+                ForEach(node.children) { FolderRow(node: $0, depth: depth + 1) }
+            } label: {
+                link
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var folderMenuItems: some View {
+        Button {
+            app.clearNoteSelection()
+            app.activePane = .editor
+            router.open(.compose(folder: node.path, id: UUID()))
+        } label: {
+            Label("New Note", systemImage: "square.and.pencil")
+        }
+
+        Button {
+            namingSubfolder = true
+        } label: {
+            Label("New Subfolder…", systemImage: "folder.badge.plus")
+        }
+
+        Divider()
+
+        Button {
+            renameInput = node.name
+            renamingFolder = true
+        } label: {
+            Label("Rename Folder…", systemImage: "pencil")
+        }
+
+        Menu {
+            Button {
+                Task { await performMoveFolder(into: "") }
+            } label: {
+                Label("Top Level", systemImage: "folder")
+            }
+            .disabled(currentParent.isEmpty)
+
+            if !app.folders.isEmpty {
+                Divider()
+                FolderMoveSubmenuItems(
+                    nodes: app.folders,
+                    movingFolderPath: node.path,
+                    currentParent: currentParent
+                ) { dest in
+                    Task { await performMoveFolder(into: dest) }
+                }
+            }
+        } label: {
+            Label("Move Folder to", systemImage: "folder")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            confirmDelete = true
+        } label: {
+            Label("Delete Folder", systemImage: "trash")
+        }
+    }
+
     private var link: some View {
         // Menu+preview on the row content inside the link — not on DisclosureGroup / RouteLink.
         RouteLink(.folder(node.path)) {
             CountRow(title: node.name, systemImage: "folder", count: node.totalCount)
                 .contextMenu {
-                    Button {
-                        namingSubfolder = true
-                    } label: {
-                        Label("New Subfolder…", systemImage: "folder.badge.plus")
-                    }
-
-                    Button {
-                        renameInput = node.name
-                        renamingFolder = true
-                    } label: {
-                        Label("Rename Folder…", systemImage: "pencil")
-                    }
-
-                    Menu {
-                        Button {
-                            Task { await performMoveFolder(into: "") }
-                        } label: {
-                            Label("Top Level", systemImage: "folder")
-                        }
-                        .disabled(currentParent.isEmpty)
-
-                        if !app.folders.isEmpty {
-                            Divider()
-                            FolderMoveSubmenuItems(
-                                nodes: app.folders,
-                                movingFolderPath: node.path,
-                                currentParent: currentParent
-                            ) { dest in
-                                Task { await performMoveFolder(into: dest) }
-                            }
-                        }
-                    } label: {
-                        Label("Move Folder to", systemImage: "folder")
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        confirmDelete = true
-                    } label: {
-                        Label("Delete Folder", systemImage: "trash")
-                    }
+                    folderMenuItems
                 } preview: {
                     FolderPeekPreview(node: node, notes: peekNotes)
                 }

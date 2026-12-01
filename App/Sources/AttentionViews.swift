@@ -83,6 +83,7 @@ struct AttentionDetailView: View {
                 }
             } else {
                 ContentUnavailableView("This item is closed", systemImage: "checkmark.circle")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .navigationTitle(item.map { app.session?.store.index.note(path: $0.path)?.title ?? $0.displayTitle } ?? "")

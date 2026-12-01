@@ -1,5 +1,8 @@
 import BrainNotesKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
@@ -52,14 +55,19 @@ struct RootView: View {
                 #endif
         }
         .sheet(isPresented: $app.isPresentingRepoPicker) {
+            #if os(macOS)
+            ChooseNotesView()
+                .tint(Color("AccentColor"))
+                .frame(width: 460)
+                .frame(minHeight: 420, maxHeight: 620)
+                .sheetPrivacyCover()
+            #else
             NavigationStack {
                 ChooseNotesView()
             }
             .tint(Color("AccentColor"))
-            #if os(macOS)
-            .frame(minWidth: 480, minHeight: 560)
-            #endif
             .sheetPrivacyCover()
+            #endif
         }
         .overlay {
             BlackHoleOverlay()
@@ -72,7 +80,6 @@ struct RootView: View {
 private struct RepoIssueView: View {
     @Environment(AppModel.self) private var app
     let issue: AppModel.RepoIssue
-    @State private var confirmChangeRepo = false
     @State private var confirmWipe = false
 
     var body: some View {
@@ -110,13 +117,7 @@ private struct RepoIssueView: View {
                         .accessibilityIdentifier("repoIssue.signIn")
                     } else if !issue.isAccountMismatch {
                         Button(chooseButtonTitle) {
-                            Task {
-                                if await app.checkUnsyncedBeforeRepoSwitch() {
-                                    confirmChangeRepo = true
-                                } else {
-                                    await app.changeNotesRepository()
-                                }
-                            }
+                            Task { await app.changeNotesRepository() }
                         }
                         .buttonStyle(.onboarding(.quiet))
                         .accessibilityIdentifier("repoIssue.chooseNotes")
@@ -128,14 +129,6 @@ private struct RepoIssueView: View {
                     .padding(.top, 4)
                     .accessibilityIdentifier("repoIssue.wipe")
                 }
-            }
-            .confirmationDialog("Unsynced changes on this device", isPresented: $confirmChangeRepo) {
-                Button("Continue to GitHub", role: .destructive) {
-                    Task { await app.changeNotesRepository() }
-                }
-                .accessibilityIdentifier("repoIssue.chooseNotes.confirm")
-            } message: {
-                Text("Some notes on this device haven’t synced to GitHub yet. Switching repositories replaces this local copy once you pick different notes.")
             }
             .confirmationDialog("Sign out and wipe this device?", isPresented: $confirmWipe) {
                 Button("Sign out and wipe", role: .destructive) {
@@ -209,8 +202,10 @@ private struct SplitRoot: View {
                     RouteScreen(route: route).id(route)
                 } else {
                     ContentUnavailableView("Choose a folder", systemImage: "folder")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
             #if os(macOS)
             .brainSurface(.list)
@@ -219,13 +214,25 @@ private struct SplitRoot: View {
             Group {
                 if app.selectedNotePaths.count > 1 {
                     ContentUnavailableView("\(app.selectedNotePaths.count) Notes Selected", systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("detail.multiSelect")
+                        #if os(macOS)
+                        .toolbar { MacEmptyDetailToolbar() }
+                        #endif
                 } else if let route = router.detail {
                     RouteScreen(route: route).id(route)
+                        #if os(macOS)
+                        .modifier(MacDetailToolbarAnchorModifier(needsAnchor: route == .settings || isAttentionDetail(route)))
+                        #endif
                 } else {
                     ContentUnavailableView("No note selected", systemImage: "note.text")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        #if os(macOS)
+                        .toolbar { MacEmptyDetailToolbar() }
+                        #endif
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .searchable(text: $app.macSearchQuery, prompt: "Search")
             #if os(macOS)
             .brainSurface(.editor)
@@ -235,7 +242,78 @@ private struct SplitRoot: View {
             app.clearNoteSelection()
         }
     }
+
+    #if os(macOS)
+    private func isAttentionDetail(_ route: Route) -> Bool {
+        if case .attentionItem = route { return true }
+        return false
+    }
+    #endif
 }
+
+#if os(macOS)
+/// Disabled Apple Notes–style detail toolbar shown when no single note is open.
+/// Keeps the NavigationSplitView content/detail tracking separator active so the middle column's
+/// `[New Note | •••]` pill stays permanently anchored to the middle column without shifting on selection.
+private struct MacEmptyDetailToolbar: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) {
+            Button {} label: {
+                Label("Text Style", systemImage: "textformat")
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Label(EditorAction.checklist.label, systemImage: EditorAction.checklist.symbol)
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Label(EditorAction.table.label, systemImage: EditorAction.table.symbol)
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Label("Add Link", systemImage: EditorAction.link.symbol)
+            }
+            .disabled(true)
+        }
+        ToolbarSpacer(.fixed)
+        ToolbarItemGroup(placement: .trailingAction) {
+            Button {} label: {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .disabled(true)
+        }
+    }
+}
+
+/// Anchors the detail column toolbar for non-editor detail screens (Settings / Needs Attention detail)
+/// so the middle column's `[New Note | •••]` toolbar pill never jumps across the split divider.
+private struct MacDetailToolbarAnchorModifier: ViewModifier {
+    let needsAnchor: Bool
+
+    func body(content: Content) -> some View {
+        if needsAnchor {
+            content.toolbar {
+                ToolbarItem(placement: .automatic) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 struct RouteScreen: View {
     let route: Route
@@ -281,11 +359,190 @@ extension EnvironmentValues {
     }
 }
 
-/// Focus-aware continuous rounded pill / card selection matching Apple Notes on macOS.
+#if os(macOS)
+/// Tracks which macOS sidebar or note-list row currently owns an open right-click context menu
+/// (for rendering Apple Notes' exact inner border) and which sidebar row's hover `•••` menu is open.
+@MainActor @Observable
+final class MacContextMenuTracker {
+    static let shared = MacContextMenuTracker()
+
+    /// Row id whose right-click context menu is currently open.
+    private(set) var activeRowID: String?
+    /// Sidebar row id whose hover `•••` dropdown menu is currently open (keeps `•••` visible while choosing an item).
+    private(set) var activeMoreMenuRowID: String?
+
+    @ObservationIgnored var hoveredSidebarRowID: String?
+
+    private final class WeakView {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    @ObservationIgnored private var anchors: [String: WeakView] = [:]
+    @ObservationIgnored private var pendingContextRowID: String?
+    @ObservationIgnored private var pendingContextAt: Date?
+    @ObservationIgnored private var pendingMoreRowID: String?
+    @ObservationIgnored private var pendingMoreAt: Date?
+    @ObservationIgnored private var isMenuTracking = false
+    @ObservationIgnored private var clearWatchdog: Task<Void, Never>?
+    @ObservationIgnored private var eventMonitor: Any?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+
+    private init() {
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .rightMouseDown ||
+                (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+                self.recordContextClick(event)
+            } else if event.type == .leftMouseDown {
+                self.recordPrimaryClick()
+            }
+            return event
+        }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuDidBegin() }
+        })
+        observers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuDidEnd() }
+        })
+    }
+
+    func register(_ view: NSView, for rowID: String) {
+        anchors[rowID] = WeakView(view)
+    }
+
+    func unregister(_ view: NSView, for rowID: String) {
+        if anchors[rowID]?.view === view {
+            anchors.removeValue(forKey: rowID)
+        }
+    }
+
+    #if DEBUG
+    func setTestHighlight(contextRowID: String? = nil, moreMenuRowID: String? = nil) {
+        activeRowID = contextRowID
+        activeMoreMenuRowID = moreMenuRowID
+    }
+    #endif
+
+    private func recordPrimaryClick() {
+        pendingContextRowID = nil
+        pendingContextAt = nil
+        if let hovered = hoveredSidebarRowID {
+            pendingMoreRowID = hovered
+            pendingMoreAt = Date()
+        } else {
+            pendingMoreRowID = nil
+            pendingMoreAt = nil
+        }
+    }
+
+    private func recordContextClick(_ event: NSEvent) {
+        pendingMoreRowID = nil
+        pendingMoreAt = nil
+        guard let window = event.window else { return }
+        let windowPoint = event.locationInWindow
+        var matched: String?
+        var deadKeys: [String] = []
+        for (id, holder) in anchors {
+            guard let view = holder.view else {
+                deadKeys.append(id)
+                continue
+            }
+            guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+            let local = view.convert(windowPoint, from: nil)
+            if view.visibleRect.contains(local) {
+                matched = id
+                break
+            }
+        }
+        for key in deadKeys { anchors.removeValue(forKey: key) }
+
+        clearWatchdog?.cancel()
+        pendingContextRowID = matched
+        pendingContextAt = matched != nil ? Date() : nil
+        activeRowID = matched
+        if let matched {
+            clearWatchdog = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self, !Task.isCancelled else { return }
+                if !self.isMenuTracking, self.activeRowID == matched {
+                    self.activeRowID = nil
+                    self.pendingContextRowID = nil
+                    self.pendingContextAt = nil
+                }
+            }
+        }
+    }
+
+    private func menuDidBegin() {
+        isMenuTracking = true
+        clearWatchdog?.cancel()
+        clearWatchdog = nil
+        let now = Date()
+        if let pending = pendingContextRowID, let at = pendingContextAt, now.timeIntervalSince(at) < 1.0 {
+            activeRowID = pending
+            activeMoreMenuRowID = nil
+        } else if let pendingMore = pendingMoreRowID, let at = pendingMoreAt, now.timeIntervalSince(at) < 1.0 {
+            activeMoreMenuRowID = pendingMore
+            activeRowID = nil
+        }
+    }
+
+    private func menuDidEnd() {
+        isMenuTracking = false
+        clearWatchdog?.cancel()
+        clearWatchdog = nil
+        activeRowID = nil
+        activeMoreMenuRowID = nil
+        pendingContextRowID = nil
+        pendingContextAt = nil
+        pendingMoreRowID = nil
+        pendingMoreAt = nil
+    }
+}
+
+private struct MacContextMenuAnchor: NSViewRepresentable {
+    let rowID: String
+
+    final class Coordinator {
+        var rowID: String
+        init(rowID: String) { self.rowID = rowID }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(rowID: rowID)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.rowID = rowID
+        MacContextMenuTracker.shared.register(view, for: rowID)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if context.coordinator.rowID != rowID {
+            MacContextMenuTracker.shared.unregister(nsView, for: context.coordinator.rowID)
+            context.coordinator.rowID = rowID
+        }
+        MacContextMenuTracker.shared.register(nsView, for: rowID)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        MacContextMenuTracker.shared.unregister(nsView, for: coordinator.rowID)
+    }
+}
+#endif
+
+/// Focus-aware continuous rounded pill / card selection matching Apple Notes on macOS,
+/// with an exact inner-edge border on right-click context menus.
 struct MacSelectionPillModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let selectionState: RowSelectionState
     let isSidebar: Bool
+    var contextRowID: String? = nil
+    var inList: Bool = true
 
     private var cornerRadius: CGFloat { isSidebar ? 8 : 10 }
     private var horizontalPadding: CGFloat { isSidebar ? 8 : 10 }
@@ -308,8 +565,17 @@ struct MacSelectionPillModifier: ViewModifier {
         scheme == .dark ? Color.white : Color.primary
     }
 
+    private var isContextMenuTarget: Bool {
+        #if os(macOS)
+        guard let contextRowID else { return false }
+        return MacContextMenuTracker.shared.activeRowID == contextRowID
+        #else
+        return false
+        #endif
+    }
+
     func body(content: Content) -> some View {
-        content
+        let base = content
             .environment(\.bnRowSelectionState, selectionState)
             .foregroundStyle(selectionState == .activeAccent ? Color.white : unselectedInk)
             .padding(.horizontal, horizontalPadding)
@@ -320,14 +586,43 @@ struct MacSelectionPillModifier: ViewModifier {
                         .fill(fill)
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(isSidebar ? .hidden : (selectionState != .none ? .hidden : .visible))
-            .listRowInsets(EdgeInsets(
-                top: isSidebar ? 1 : 2,
-                leading: isSidebar ? 4 : 8,
-                bottom: isSidebar ? 1 : 2,
-                trailing: isSidebar ? 8 : 8
-            ))
+            .overlay {
+                if isContextMenuTarget {
+                    if selectionState == .activeAccent {
+                        // Crisp white inner ring inset slightly inside the blue pill, matching Apple Notes.
+                        RoundedRectangle(cornerRadius: max(0, cornerRadius - 1.5), style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.95), lineWidth: 2)
+                            .padding(1.5)
+                            .allowsHitTesting(false)
+                    } else {
+                        // Crisp accent inner ring flush inside the exact pill bounds — zero overhang outside.
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            #if os(macOS)
+            .background {
+                if let contextRowID {
+                    MacContextMenuAnchor(rowID: contextRowID)
+                }
+            }
+            #endif
+
+        if inList {
+            base
+                .listRowBackground(Color.clear)
+                .listRowSeparator(isSidebar ? .hidden : (selectionState != .none ? .hidden : .visible))
+                .listRowInsets(EdgeInsets(
+                    top: isSidebar ? 1 : 2,
+                    leading: isSidebar ? 4 : 8,
+                    bottom: isSidebar ? 1 : 2,
+                    trailing: isSidebar ? 8 : 8
+                ))
+        } else {
+            base
+        }
     }
 }
 
@@ -337,11 +632,21 @@ struct RouteLink<Label: View>: View {
     @Environment(Router.self) private var router
     let route: Route
     var pane: AppModel.ActivePane = .sidebar
+    var contextRowID: String? = nil
+    var inList: Bool = true
     @ViewBuilder let label: () -> Label
 
-    init(_ route: Route, pane: AppModel.ActivePane = .sidebar, @ViewBuilder label: @escaping () -> Label) {
+    init(
+        _ route: Route,
+        pane: AppModel.ActivePane = .sidebar,
+        contextRowID: String? = nil,
+        inList: Bool = true,
+        @ViewBuilder label: @escaping () -> Label
+    ) {
         self.route = route
         self.pane = pane
+        self.contextRowID = contextRowID
+        self.inList = inList
         self.label = label
     }
 
@@ -372,7 +677,12 @@ struct RouteLink<Label: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .modifier(MacSelectionPillModifier(selectionState: selectionState, isSidebar: pane == .sidebar))
+            .modifier(MacSelectionPillModifier(
+                selectionState: selectionState,
+                isSidebar: pane == .sidebar,
+                contextRowID: contextRowID,
+                inList: inList
+            ))
             // The tint shows the open row; VoiceOver hears it too.
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         }

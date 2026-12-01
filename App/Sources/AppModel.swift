@@ -228,6 +228,8 @@ final class AppModel {
     /// Mac focus tracking and multi-selection state.
     var activePane: ActivePane = .sidebar
     var macSearchQuery = ""
+    /// Mac sidebar disclosure state for nested folders (in-memory per session).
+    var expandedSidebarFolders: Set<String> = []
     var selectedNotePaths: Set<String> = []
     var selectionAnchor: String?
     private(set) var activeEditorPath: String?
@@ -776,6 +778,7 @@ final class AppModel {
         selectedNotePaths = []
         selectionAnchor = nil
         macSearchQuery = ""
+        expandedSidebarFolders = []
         listPreferences = ListPreferences()
         activePane = .sidebar
     }
@@ -1455,24 +1458,25 @@ final class AppModel {
 
         case let .switchFromSession(currentRepoId, _):
             isSwitchingRepositories = false
-            if let single = Self.singleAutoConnectableRepo(in: result) {
-                if single.repoId == currentRepoId {
-                    isPresentingRepoPicker = false
-                    if repoIssue != nil {
-                        await retryCurrentRepository()
-                    }
-                } else if didChange, baselineKnown {
-                    await selectRepository(single, fromSettingsSwitch: true)
-                } else {
-                    // Unchanged grant (cancelled switch, failed browser start, or spoofed callback): never wipe local notes.
-                    isPresentingRepoPicker = false
-                }
-            } else if result.repositories.isEmpty, !didChange {
-                // User cancelled on GitHub while 0 repos were granted: keep current local notes untouched.
+            if let single = Self.singleAutoConnectableRepo(in: result),
+               single.repoId == currentRepoId,
+               repoIssue != nil {
+                isPresentingRepoPicker = false
+                await retryCurrentRepository()
+            } else if !isPresentingRepoPicker,
+                      let single = Self.singleAutoConnectableRepo(in: result),
+                      single.repoId != currentRepoId,
+                      didChange,
+                      baselineKnown,
+                      !hasUnsyncedEdits {
+                await selectRepository(single, fromSettingsSwitch: true)
+            } else if !isPresentingRepoPicker,
+                      (result.repositories.isEmpty || Self.singleAutoConnectableRepo(in: result)?.repoId == currentRepoId),
+                      !didChange {
                 isPresentingRepoPicker = false
             } else {
-                // Multiple private repos, "All repositories", public repos, or truncated list: show picker sheet
-                // without wiping current local notes until a new private repo is picked and verified.
+                // Keep the picker sheet visible with the freshly loaded repository list so the user
+                // explicitly chooses which repository to sync (and confirms if local edits are unsynced).
                 repoSelectionAutoSelect = false
                 isPresentingRepoPicker = true
             }
@@ -3009,6 +3013,17 @@ final class AppModel {
         discoveryState = .loaded(initialResult)
         logDiscovery(initialResult)
 
+        // Second-device fast path: if the user already granted Brain Notes access to at least one
+        // private repository (for example, on their iPhone), show the in-app Choose Notes picker
+        // immediately for a 1-click connect instead of bouncing them out to GitHub again.
+        if !initialResult.privateRepositories.isEmpty {
+            isAwaitingInitialGitHubGrant = false
+            initialGrantBaseline = nil
+            repoSelectionAutoSelect = false
+            phase = .needsRepoSelection
+            return .connected
+        }
+
         guard let accessURL = try? acct.config.accessManagementURL(
             installations: initialResult.installations,
             preferredAccountLogin: user.login
@@ -3105,8 +3120,10 @@ final class AppModel {
         return hasUnsyncedEdits
     }
 
-    /// Opens GitHub's configure/install page immediately while keeping the current session and local copy intact.
-    /// Local notes are wiped only inside `selectRepository` after a new private repository is confirmed and verified.
+    /// Opens the in-app Choose Notes sheet immediately and refreshes already-granted repositories via GitHub's API,
+    /// without forcing a browser trip. Users can switch between already-granted repos in one click or open GitHub
+    /// on demand from inside the sheet. Local notes are wiped only inside `selectRepository` after a different
+    /// private repository is confirmed and verified.
     func changeNotesRepository() async {
         guard let s = session else { return }
         if s.isDemo {
@@ -3114,19 +3131,16 @@ final class AppModel {
             return
         }
         await openEditor?.saveNow(self)
-        guard let acct = account, !options.demo else { return }
-        guard let url = try? preferredAccessURL(account: acct) else {
-            discoveryState = .failed("This app build has an invalid GitHub App address.")
-            isPresentingRepoPicker = true
-            return
-        }
+        guard account != nil || options.demo else { return }
+        stopAccessPollingFlags()
+        activeAccessMode = nil
+        activeAccessBaseline = nil
+        pendingAccessReturn = nil
+        awaitingInstallAfterCreate = false
         repoSelectionAutoSelect = false
-        startAccessSession(
-            url: url,
-            mode: .switchFromSession(currentRepoId: s.repo.repoId, expectedUserId: s.selection?.userId),
-            initialBaseline: nil,
-            skipImmediateCheck: false
-        )
+        isSwitchingRepositories = false
+        isPresentingRepoPicker = true
+        await refreshDiscovery(autoSelectSinglePrivate: false)
     }
 
     func signOutAndWipe() async {

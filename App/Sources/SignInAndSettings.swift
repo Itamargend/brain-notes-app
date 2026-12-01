@@ -922,7 +922,6 @@ private struct CodeStep: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
-    @State private var confirmChangeRepo = false
     @State private var confirmWipe = false
 
     private var pauseBinding: Binding<Bool> {
@@ -963,13 +962,7 @@ struct SettingsView: View {
                     Text(app.session?.repo.slug ?? "")
                         .accessibilityIdentifier("settings.repo")
                     Button("Change notes…") {
-                        Task {
-                            if await app.checkUnsyncedBeforeRepoSwitch() {
-                                confirmChangeRepo = true
-                            } else {
-                                await app.changeNotesRepository()
-                            }
-                        }
+                        Task { await app.changeNotesRepository() }
                     }
                     .disabled(app.isSwitchingRepositories || app.isSelectingRepository)
                     .accessibilityIdentifier("settings.changeRepo")
@@ -1043,14 +1036,6 @@ struct SettingsView: View {
         .animation(.default, value: isSignedOut)
         .animation(.default, value: app.reSignInError != nil)
         .navigationTitle("Settings")
-        .confirmationDialog("Unsynced changes on this device", isPresented: $confirmChangeRepo) {
-            Button("Continue to GitHub", role: .destructive) {
-                Task { await app.changeNotesRepository() }
-            }
-            .accessibilityIdentifier("settings.changeRepo.confirm")
-        } message: {
-            Text("Some notes on this device haven’t synced to GitHub yet. Switching repositories replaces this local copy once you pick different notes.")
-        }
         .confirmationDialog("Sign out and wipe this device?", isPresented: $confirmWipe) {
             Button("Sign out and wipe", role: .destructive) {
                 Task { await app.signOutAndWipe() }

@@ -1670,27 +1670,15 @@ final class ScreenWalkTests: XCTestCase {
         await waitToSee("signin.open")
         XCTAssertEqual(app.phase, .needsSignIn)
 
-        // Approved on GitHub. Its API is held, so the first sync stays at its first step.
-        environment?.transport.approve()
-        // No "Connected as" screen: the code screen says who signed in, and GitHub's access page opens by itself.
-        await waitUntil("GitHub configure page opened immediately") {
-            self.app.isAwaitingInitialGitHubGrant && self.environment?.webSession.openedURLs.last?.absoluteString == "https://github.com/settings/installations/77"
-        }
-        await waitToSee("signin.signedInAs")
-        await waitToSee("signin.different")
-        await waitToSee("signin.waitingForGitHub")
-        await waitToSee("signin.reopenGitHub")
-        XCTAssertEqual(isEnabled("signin.reopenGitHub"), true, "Open GitHub works while waiting")
-        XCTAssertEqual(isEnabled("signin.different"), true, "Use a different account works while waiting")
-        XCTAssertEqual(isEnabled("signin.cancel"), true, "Cancel works while waiting")
-        XCTAssertFalse(isShowing("onboarding.confirm"))
-        XCTAssertFalse(isShowing("onboarding.choose"), "GitHub opens directly without showing Choose notes first")
-        await picture("phone-3b-waiting-for-github", saveAs: "phone-3b-waiting-for-github-light")
-
+        // Approved on GitHub when private notes are already granted (e.g., second device):
+        // lands straight on Choose Notes without bouncing back through GitHub's browser page.
         environment?.transport.hold()
-        app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
-        // Unchanged grant lands on the picker for explicit confirmation (`SEC-1`); tapping the repo opens the notes directly.
+        environment?.transport.approve()
         await waitToSee("onboarding.choose")
+        await waitToSee("onboarding.signedInAs")
+        XCTAssertTrue(environment?.webSession.openedURLs.isEmpty ?? false, "no forced GitHub detour when private repos are already granted")
+        XCTAssertFalse(isShowing("onboarding.confirm"))
+
         await press("onboarding.pick.alice/private-notes")
         await waitToSee("home.list")
         assertNoOnboardingOnScreen("confirmed repository opens the notes")
@@ -1702,7 +1690,8 @@ final class ScreenWalkTests: XCTestCase {
         environment?.transport.release()
     }
 
-    /// Several granted repositories: the picker. A switch from Settings goes straight back to the notes too.
+    /// Several granted repositories: the picker. A switch from Settings opens Choose Notes immediately,
+    /// prompts if local changes are unsynced, and goes straight back to the notes after switching.
     func testChooseOmitsNotYouSignOutAndNoReadyScreenAnywhere() async throws {
         environment = try OnboardingEnvironment()
         environment?.transport.setRepositories([
@@ -1713,10 +1702,8 @@ final class ScreenWalkTests: XCTestCase {
         await press("signin.start")
         await waitToSee("signin.code")
         environment?.transport.approve()
-        await waitUntil("GitHub configure page opened") { self.app.isAwaitingInitialGitHubGrant }
-        app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
 
-        // Unchanged grant lands on Choose notes for explicit tap (`SEC-1`), then straight into the notes.
+        // Already-granted repo lands straight on Choose Notes for 1-click confirmation, then straight into the notes.
         await waitToSee("onboarding.choose")
         await press("onboarding.pick.acme/team-notes")
         await waitToSee("home.list")
@@ -1726,21 +1713,25 @@ final class ScreenWalkTests: XCTestCase {
         let firstRoot = try XCTUnwrap(app.session?.store.root)
         try app.session?.store.save(path: "keep-until-switch.md", text: "# Keep\n")
 
-        // Settings -> Change notes… with two granted repos opens configure immediately, keeps local copy,
-        // presents the picker on return (without Not you? Sign out), and goes back to the notes after switching.
+        // Settings -> Change notes… opens Choose Notes immediately (zero GitHub browser bounce), keeps local copy,
+        // warns about unsynced edits when picking a different repo, and wipes previous repo only after confirmation.
         environment?.transport.setRepositories([
             .init(repoId: 4242, owner: "acme", name: "team-notes", defaultBranch: "main", isPrivate: true),
             .init(repoId: 5151, owner: "acme", name: "second-notes", defaultBranch: "main", isPrivate: true),
         ])
         await app.changeNotesRepository()
+        XCTAssertTrue(environment?.webSession.openedURLs.isEmpty ?? false, "no forced GitHub browser bounce from Settings")
         XCTAssertTrue(FileManager.default.fileExists(atPath: firstRoot.path), "local copy preserved before new pick verified")
-        app.handleOpenURL(try XCTUnwrap(URL(string: "brainnotes://setup")))
         await waitToSee("onboarding.choose")
         await waitToSee("onboarding.pick.acme/second-notes")
         await waitToSee("onboarding.createBrain")
         XCTAssertFalse(isShowing("onboarding.notYouSignOut"), "Not you? Sign out removed from Choose notes")
 
         await press("onboarding.pick.acme/second-notes")
+        // Unsynced local edit triggers the confirmation dialog before replacing the local copy.
+        await waitToSee("onboarding.switchRepo.confirm")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstRoot.path), "still preserved until unsynced confirmation")
+        await press("onboarding.switchRepo.confirm")
         await waitUntil("switched to acme/second-notes") { self.app.session?.repo.slug == "acme/second-notes" }
         await waitToSee("home.list")
         assertNoOnboardingOnScreen("a Settings switch")
@@ -2178,5 +2169,63 @@ extension ScreenWalkTests {
         XCTAssertEqual(router.detail, .compose(folder: "work-renamed", id: draftID))
         XCTAssertEqual(router.path, [.folder("work-renamed"), .compose(folder: "work-renamed", id: draftID)])
         XCTAssertEqual(editor.newNoteFolder, "work-renamed")
+    }
+
+    func testV12MacPolishAndChooseNotesVisuals() async throws {
+        let outDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(".logs/shots/v12", isDirectory: true)
+
+        try await start(stack: false, dark: true)
+        show(RootView())
+        await picture("v12-empty-dark", saveAs: "v12-empty-dark", in: outDir)
+
+        router.open(.folder("reading"))
+        await picture("v12-folder-no-note-dark", saveAs: "v12-folder-no-note-dark", in: outDir)
+
+        // Hover `•••` button on sidebar folder + right-click inner border on selected folder.
+        MacContextMenuTracker.shared.setTestHighlight(contextRowID: "folder:reading", moreMenuRowID: "folder:reading")
+        await picture("v12-sidebar-highlight-and-hover-dark", saveAs: "v12-sidebar-highlight-and-hover-dark", in: outDir)
+
+        // Right-click inner border on unselected folder (`projects`).
+        MacContextMenuTracker.shared.setTestHighlight(contextRowID: "folder:projects", moreMenuRowID: nil)
+        await picture("v12-sidebar-unselected-ring-dark", saveAs: "v12-sidebar-unselected-ring-dark", in: outDir)
+
+        // Open a note and verify middle toolbar stays pinned + right-click inner border on selected note card.
+        app.selectSingleNote("reading/01-zero-to-one-secrets.md", router: router)
+        MacContextMenuTracker.shared.setTestHighlight(contextRowID: nil, moreMenuRowID: nil)
+        await picture("v12-folder-with-note-dark", saveAs: "v12-folder-with-note-dark", in: outDir)
+
+        MacContextMenuTracker.shared.setTestHighlight(contextRowID: "note:reading/01-zero-to-one-secrets.md", moreMenuRowID: nil)
+        await picture("v12-note-inner-ring-dark", saveAs: "v12-note-inner-ring-dark", in: outDir)
+        MacContextMenuTracker.shared.setTestHighlight(contextRowID: nil, moreMenuRowID: nil)
+
+        // Redesigned Choose Notes sheet (Dark + Light) with active repo checkmark.
+        environment = try OnboardingEnvironment(signedIn: true)
+        environment?.transport.setUser(id: 1, login: "Itamargend")
+        environment?.transport.setRepositories([
+            .init(repoId: 5151, owner: "Itamargend", name: "brain", defaultBranch: "main", isPrivate: true),
+            .init(repoId: 4242, owner: "Itamargend", name: "brain-notes-test", defaultBranch: "main", isPrivate: true),
+        ])
+        (app, router) = await environment!.launch(usesStack: false)
+        await waitUntil("launch verification settles") { self.app.signedInUser?.login == "Itamargend" }
+        await app.selectRepository(
+            try DiscoveredRepo(installationId: 77, repoId: 4242, owner: "Itamargend", name: "brain-notes-test", defaultBranch: "main", isPrivate: true),
+            fromSettingsSwitch: true
+        )
+        await app.changeNotesRepository()
+        XCTAssertNil(app.repoIssue)
+        XCTAssertEqual(app.session?.repo.repoId, 4242)
+        XCTAssertTrue(app.isPresentingRepoPicker)
+        XCTAssertTrue(environment!.webSession.openedURLs.isEmpty)
+
+        windowSize = NSSize(width: 460, height: 500)
+        window.setContentSize(windowSize)
+        window.appearance = NSAppearance(named: .darkAqua)
+        show(ChooseNotesView().tint(Color("AccentColor")))
+        await picture("v12-choose-notes-dark", saveAs: "v12-choose-notes-dark", in: outDir)
+
+        window.appearance = NSAppearance(named: .aqua)
+        await picture("v12-choose-notes-light", saveAs: "v12-choose-notes-light", in: outDir)
     }
 }
