@@ -205,12 +205,12 @@ struct NoteListView: View {
     }
 
     private var noteCountSubtitle: String {
-        "\(notes.count) \(notes.count == 1 ? "Note" : "Notes")"
+        String(localized: "\(notes.count) Notes")
     }
 
     private var navigationHeaderTitle: String {
         if isSelectingNotes {
-            return selectedOnPhone.isEmpty ? "Select Notes" : "\(selectedOnPhone.count) Selected"
+            return selectedOnPhone.isEmpty ? String(localized: "Select Notes") : String(localized: "\(selectedOnPhone.count) Selected")
         }
         return title
     }
@@ -296,7 +296,7 @@ struct NoteListView: View {
                 .accessibilityIdentifier("list.select.done")
             }
             ToolbarItem(placement: .bottomBar) {
-                Button(selectedOnPhone.isEmpty ? "Move All" : "Move") {
+                Button(selectedOnPhone.isEmpty ? LocalizedStringKey("Move All") : LocalizedStringKey("Move")) {
                     if selectedOnPhone.isEmpty {
                         selectedOnPhone = Set(notes.map(\.path))
                     }
@@ -307,7 +307,7 @@ struct NoteListView: View {
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
-                Button(selectedOnPhone.isEmpty ? "Delete All" : "Delete", role: .destructive) {
+                Button(selectedOnPhone.isEmpty ? LocalizedStringKey("Delete All") : LocalizedStringKey("Delete"), role: .destructive) {
                     let targets = selectedOnPhone.isEmpty ? notes.map(\.path) : Array(selectedOnPhone)
                     selectedOnPhone.removeAll()
                     isSelectingNotes = false
@@ -407,7 +407,7 @@ struct NoteListView: View {
                         macNoteSectionRows(bucket.notes)
                     }
                 } else if !sortedUnpinnedNotes.isEmpty {
-                    macSectionHeader("Notes")
+                    macSectionHeader(String(localized: "Notes"))
                     macNoteSectionRows(sortedUnpinnedNotes)
                 }
             }
@@ -422,7 +422,7 @@ struct NoteListView: View {
                 ContentUnavailableView(
                     "No notes",
                     systemImage: "note.text",
-                    description: Text(isAllNotes ? "Create a note to get started." : "Click New Note to start writing in this folder.")
+                    description: Text(isAllNotes ? LocalizedStringKey("Create a note to get started.") : LocalizedStringKey("Click New Note to start writing in this folder."))
                 )
             }
         }
@@ -440,7 +440,7 @@ struct NoteListView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Image(systemName: prefs.pinnedCollapsed ? "chevron.right" : "chevron.down")
+                    Image(systemName: prefs.pinnedCollapsed ? "chevron.forward" : "chevron.down")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -516,7 +516,7 @@ struct NoteListView: View {
                         HStack(spacing: 5) {
                             Text("Pinned")
                             Spacer()
-                            Image(systemName: prefs.pinnedCollapsed ? "chevron.right" : "chevron.down")
+                            Image(systemName: prefs.pinnedCollapsed ? "chevron.forward" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
@@ -549,7 +549,7 @@ struct NoteListView: View {
                 ContentUnavailableView(
                     "No notes",
                     systemImage: "note.text",
-                    description: Text(isAllNotes ? "Create a note to get started." : "Tap New Note to start writing in this folder.")
+                    description: Text(isAllNotes ? LocalizedStringKey("Create a note to get started.") : LocalizedStringKey("Tap New Note to start writing in this folder."))
                 )
             }
         }
@@ -592,16 +592,16 @@ struct NoteListView: View {
             let bucket: String
             if let date = timestamp {
                 if calendar.isDateInToday(date) || date >= startOfToday {
-                    bucket = "Today"
+                    bucket = String(localized: "Today")
                 } else if date >= sevenDaysAgo {
-                    bucket = "Previous 7 Days"
+                    bucket = String(localized: "Previous 7 Days")
                 } else if date >= thirtyDaysAgo {
-                    bucket = "Previous 30 Days"
+                    bucket = String(localized: "Previous 30 Days")
                 } else {
                     bucket = String(calendar.component(.year, from: date))
                 }
             } else {
-                bucket = "Notes"
+                bucket = String(localized: "Notes")
             }
             if grouped[bucket] == nil {
                 order.append(bucket)
@@ -732,7 +732,7 @@ struct NoteListSortAndGroupMenus: View {
         .disabled(prefs.sortBy.usesTitleOrder)
     }
 
-    private func sortOptionButton(_ label: String, field: NoteSortField) -> some View {
+    private func sortOptionButton(_ label: LocalizedStringKey, field: NoteSortField) -> some View {
         Button {
             app.updateListPreferences { p in
                 p.sortBy = field
@@ -749,7 +749,7 @@ struct NoteListSortAndGroupMenus: View {
         }
     }
 
-    private func directionButton(_ label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func directionButton(_ label: LocalizedStringKey, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             if isSelected {
                 Label(label, systemImage: "checkmark")
@@ -921,7 +921,7 @@ struct NoteLinkRow: View {
         Button {
             Task { await app.togglePin(path: note.path) }
         } label: {
-            Label(note.isPinned ? "Unpin Note" : "Pin Note", systemImage: note.isPinned ? "pin.slash" : "pin")
+            Label(note.isPinned ? LocalizedStringKey("Unpin Note") : LocalizedStringKey("Pin Note"), systemImage: note.isPinned ? "pin.slash" : "pin")
         }
 
         Button {
@@ -938,9 +938,9 @@ struct NoteLinkRow: View {
             Task { await app.setPinned(anyUnpinned, paths: targets) }
         } label: {
             if batch {
-                Label(anyUnpinned ? "Pin \(targets.count) Notes" : "Unpin \(targets.count) Notes", systemImage: anyUnpinned ? "pin" : "pin.slash")
+                Label(anyUnpinned ? String(localized: "Pin \(targets.count) Notes") : String(localized: "Unpin \(targets.count) Notes"), systemImage: anyUnpinned ? "pin" : "pin.slash")
             } else {
-                Label(note.isPinned ? "Unpin Note" : "Pin Note", systemImage: note.isPinned ? "pin.slash" : "pin")
+                Label(note.isPinned ? LocalizedStringKey("Unpin Note") : LocalizedStringKey("Pin Note"), systemImage: note.isPinned ? "pin.slash" : "pin")
             }
         }
 
@@ -964,7 +964,7 @@ struct NoteLinkRow: View {
                 }
             }
         } label: {
-            Label(batch ? "Duplicate \(targets.count) Notes" : "Duplicate Note", systemImage: "plus.square.on.square")
+            Label(batch ? String(localized: "Duplicate \(targets.count) Notes") : String(localized: "Duplicate Note"), systemImage: "plus.square.on.square")
         }
 
         Divider()
@@ -1026,7 +1026,7 @@ struct NoteLinkRow: View {
             }
             Task { await app.requestDelete(paths: targets) }
         } label: {
-            Label(batch ? "Delete \(targets.count) Notes" : "Delete", systemImage: "trash")
+            Label(batch ? String(localized: "Delete \(targets.count) Notes") : String(localized: "Delete"), systemImage: "trash")
         }
         #endif
     }
@@ -1035,7 +1035,7 @@ struct NoteLinkRow: View {
         Button {
             Task { await app.togglePin(path: note.path) }
         } label: {
-            Label(note.isPinned ? "Unpin" : "Pin", systemImage: note.isPinned ? "pin.slash.fill" : "pin.fill")
+            Label(note.isPinned ? LocalizedStringKey("Unpin") : LocalizedStringKey("Pin"), systemImage: note.isPinned ? "pin.slash.fill" : "pin.fill")
         }
     }
 
@@ -1100,7 +1100,7 @@ enum AppleNotesDateFormat {
             return date.formatted(date: .omitted, time: .shortened)
         }
         if calendar.isDateInYesterday(date) {
-            return "Yesterday"
+            return String(localized: "Yesterday")
         }
         let startOfToday = calendar.startOfDay(for: now)
         if let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: startOfToday),
@@ -1111,12 +1111,12 @@ enum AppleNotesDateFormat {
         return date.formatted(date: .numeric, time: .omitted)
     }
 
-    static func editorHeaderString(for date: Date, prefix: String? = nil) -> String {
+    static func editorHeaderString(for date: Date, isCreated: Bool = false) -> String {
         let dayPart = date.formatted(.dateTime.day().month(.wide).year())
         let timePart = date.formatted(date: .omitted, time: .shortened)
-        let base = "\(dayPart) at \(timePart)"
-        if let prefix {
-            return "\(prefix): \(base)"
+        let base = String(localized: "\(dayPart) at \(timePart)")
+        if isCreated {
+            return String(localized: "Created: \(base)")
         }
         return base
     }
@@ -1142,8 +1142,8 @@ struct NoteRow: View {
 
     private var folderDisplayName: String? {
         guard showsFolderSubtitle || envShowsFolder else { return nil }
-        if note.folder.isEmpty { return "Notes" }
-        if PathPolicy.isInbox(note.folder) { return "Inbox" }
+        if note.folder.isEmpty { return String(localized: "Notes") }
+        if PathPolicy.isInbox(note.folder) { return String(localized: "Inbox") }
         return note.folder.split(separator: "/").last.map(String.init) ?? note.folder
     }
 
@@ -1197,11 +1197,11 @@ struct NoteRow: View {
 
     /// Compact Apple Notes date (`7:16` / `Yesterday` / `Sunday` / `04/11/2026`), followed by the clean single-line snippet.
     private var detail: Text {
-        let snippet = note.snippet.isEmpty ? "No additional text" : note.snippet
-        guard let date = displayDate else { return Text(verbatim: snippet) }
+        let snippet = note.snippet.isEmpty ? String(localized: "No additional text") : note.snippet
+        guard let date = displayDate else { return Text(verbatim: L10n.isolate(snippet)) }
         let formattedDate = AppleNotesDateFormat.rowString(for: date)
-        let mark = NoteText.isRightToLeft(note.title) ? "\u{200F}" : ""
-        return Text(verbatim: "\(mark)\(formattedDate)  \(snippet)")
+        let mark = NoteText.isRightToLeft(note.title) ? "\u{200F}" : "\u{200E}"
+        return Text(verbatim: "\(mark)\(L10n.isolate(formattedDate))  \(L10n.isolate(snippet))")
     }
 }
 
@@ -1240,10 +1240,10 @@ struct StatusDot: View {
 extension NoteSyncStatus {
     var label: String {
         switch self {
-        case .savedOnDevice: return "Saved on device"
-        case .syncing: return "Syncing"
-        case .synced: return "Synced"
-        case .needsAttention: return "Needs attention"
+        case .savedOnDevice: return String(localized: "Saved on device")
+        case .syncing: return String(localized: "Syncing")
+        case .synced: return String(localized: "Synced")
+        case .needsAttention: return String(localized: "Needs attention")
         }
     }
 
@@ -1350,7 +1350,7 @@ private struct SearchResultRow: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .paragraphDirection(rightToLeft: NoteText.isRightToLeft(hit.snippet))
-            Text(SearchIndex.folder(of: hit.path).isEmpty ? "Notes" : SearchIndex.folder(of: hit.path))
+            Text(SearchIndex.folder(of: hit.path).isEmpty ? String(localized: "Notes") : SearchIndex.folder(of: hit.path))
                 .font(.caption)
                 .foregroundStyle(activeSelected ? Color.white.opacity(0.8) : Color.secondary)
                 .lineLimit(1)

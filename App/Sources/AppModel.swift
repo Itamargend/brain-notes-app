@@ -42,10 +42,12 @@ final class AppModel {
         case editor
     }
 
-    nonisolated static let accountCheckFailedMessage = "Can't check your GitHub account right now. Try again."
+    nonisolated static var accountCheckFailedMessage: String {
+        String(localized: "Can't check your GitHub account right now. Try again.")
+    }
 
     nonisolated static func accountMismatchMessage(login: String) -> String {
-        "Signed in as @\(login), which doesn’t match the account for these notes. Choose Sign out and wipe to switch accounts."
+        String(localized: "Signed in as @\(login), which doesn’t match the account for these notes. Choose Sign out and wipe to switch accounts.")
     }
 
     /// Plain-language recovery state when the picked repository or GitHub account cannot be verified, is no longer
@@ -61,31 +63,31 @@ final class AppModel {
         var title: String {
             switch self {
             case .notListed:
-                return "Can’t reach these notes"
+                return String(localized: "Can’t reach these notes")
             case .publicRepo:
-                return "Private notes only"
+                return String(localized: "Private notes only")
             case .truncated:
-                return "Too many repositories"
+                return String(localized: "Too many repositories")
             case .unverifiedOwner, .accountCheckFailed:
-                return "Verify your GitHub account"
+                return String(localized: "Verify your GitHub account")
             case .accountMismatch:
-                return "Different GitHub account"
+                return String(localized: "Different GitHub account")
             }
         }
 
         var message: String {
             switch self {
             case let .notListed(slug):
-                return "Brain Notes can no longer reach \(slug) on GitHub. Try again or choose your notes again."
+                return String(localized: "Brain Notes can no longer reach \(slug) on GitHub. Try again or choose your notes again.")
             case .publicRepo:
-                return RepoTarget.publicRepoMessage
+                return RepoTarget.localizedPublicRepoMessage
             case .truncated:
-                return DiscoveryResult.truncatedMessage
+                return DiscoveryResult.localizedTruncatedMessage
             case let .unverifiedOwner(slug):
-                return "Sign in to confirm \(slug) belongs to your GitHub account before opening local notes on this device."
+                return String(localized: "Sign in to confirm \(slug) belongs to your GitHub account before opening local notes on this device.")
             case let .accountCheckFailed(unauthorized):
                 if unauthorized {
-                    return "GitHub didn’t accept this sign-in. Sign in again or try again to confirm your account."
+                    return String(localized: "GitHub didn’t accept this sign-in. Sign in again or try again to confirm your account.")
                 }
                 return AppModel.accountCheckFailedMessage
             case let .accountMismatch(login):
@@ -241,6 +243,25 @@ final class AppModel {
     /// This session is the sample notes the user chose. A `-BNDemoFixtures` launch is not, unless it says so.
     private(set) var sampleMode = false
 
+    /// One reversible sidebar or note-list action for session-scoped Undo/Redo (`⌘Z` / `⇧⌘Z`).
+    /// Cleared automatically in `dropSession()` so no deleted note data ever outlives a session.
+    struct PinStateRecord: Equatable {
+        var path: String
+        var wasPinned: Bool
+    }
+
+    struct MovePairRecord: Equatable {
+        var from: String
+        var to: String
+    }
+
+    enum NoteActionRecord: Equatable {
+        case delete(snapshots: [DeletedNoteSnapshot], placeholders: [String])
+        case pin(previousStates: [PinStateRecord], newPinned: Bool)
+        case move(pairs: [MovePairRecord])
+        case renameFolder(from: String, to: String)
+    }
+
     /// Delete UI: optional cinematic swirl (parked) and/or short Undo offer. Nil when idle.
     private(set) var blackHole: BlackHoleUIState?
     /// Snapshots waiting for the swirl to finish (or for Undo after delete).
@@ -249,6 +270,19 @@ final class AppModel {
     private var blackHoleDeletedPlaceholders: [String] = []
     private var blackHoleIntensity: BlackHoleIntensity = .light
     private var undoDismissTask: Task<Void, Never>?
+
+    /// Session-scoped note/folder action Undo/Redo history (delete, pin, move, rename folder).
+    private(set) var actionUndoStack: [NoteActionRecord] = []
+    private(set) var actionRedoStack: [NoteActionRecord] = []
+    private var isApplyingActionHistory = false
+    private static let maxActionHistoryDepth = 30
+
+    /// Live undo/redo state of the currently open editor (for macOS Edit → Undo / Redo routing).
+    private(set) var activeEditorCanUndo = false
+    private(set) var activeEditorCanRedo = false
+    @ObservationIgnored var activeEditorUndo: (() -> Void)?
+    @ObservationIgnored var activeEditorRedo: (() -> Void)?
+    @ObservationIgnored private weak var activeEditorBridge: EditorBridge?
 
     let options: LaunchOptions
     let defaults: UserDefaults
@@ -472,7 +506,7 @@ final class AppModel {
             phase = .ready
             launchRepairAndVerify(session: s, stored: stored, account: acct)
         } catch {
-            phase = .failed("Could not open the local data.")
+            phase = .failed(String(localized: "Could not open the local data."))
             log.error("session open failed")
         }
     }
@@ -696,7 +730,7 @@ final class AppModel {
             snapshot = await s.engine.snapshot
             return true
         } catch {
-            phase = .failed("Could not load the demo notes.")
+            phase = .failed(String(localized: "Could not load the demo notes."))
             return false
         }
     }
@@ -773,6 +807,14 @@ final class AppModel {
         blackHole = nil
         blackHoleSnapshots = []
         blackHoleDeletedPlaceholders = []
+        actionUndoStack = []
+        actionRedoStack = []
+        isApplyingActionHistory = false
+        activeEditorBridge = nil
+        activeEditorCanUndo = false
+        activeEditorCanRedo = false
+        activeEditorUndo = nil
+        activeEditorRedo = nil
         openEditor = nil
         activeEditorPath = nil
         selectedNotePaths = []
@@ -932,11 +974,11 @@ final class AppModel {
                 if self.session == nil {
                     self.signedInUser = nil
                 }
-                self.discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                self.discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
             } catch {
                 guard !Task.isCancelled else { return }
                 onboardingLog.error("discovery failed: could not reach GitHub")
-                self.discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                self.discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
             }
         }
         discoveryTask = task
@@ -1004,7 +1046,7 @@ final class AppModel {
         }
         guard !options.demo, let acct = account else { return }
         guard let url = try? preferredAccessURL(account: acct) else {
-            discoveryState = .failed("This app build has an invalid GitHub App address.")
+            discoveryState = .failed(String(localized: "This app build has an invalid GitHub App address."))
             return
         }
         let existingBaseline: AccessBaseline?
@@ -1311,11 +1353,11 @@ final class AppModel {
                 case .initialAfterSignIn:
                     self.isAwaitingInitialGitHubGrant = false
                     self.signedInUser = nil
-                    self.discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                    self.discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                     self.phase = .needsRepoSelection
                 case .chooseNotes:
                     if self.session == nil { self.signedInUser = nil }
-                    self.discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                    self.discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                 case .switchFromSession:
                     self.isSwitchingRepositories = false
                     if let s = self.session {
@@ -1333,10 +1375,10 @@ final class AppModel {
                 switch mode {
                 case .initialAfterSignIn:
                     self.isAwaitingInitialGitHubGrant = false
-                    self.discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                    self.discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
                     self.phase = .needsRepoSelection
                 case .chooseNotes:
-                    self.discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                    self.discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
                 case .switchFromSession:
                     // Transient error after closing configure sheet: keep current session and local notes untouched.
                     self.isSwitchingRepositories = false
@@ -1370,11 +1412,11 @@ final class AppModel {
                 case .initialAfterSignIn:
                     self.isAwaitingInitialGitHubGrant = false
                     self.signedInUser = nil
-                    self.discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                    self.discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                     self.phase = .needsRepoSelection
                 case .chooseNotes:
                     if self.session == nil { self.signedInUser = nil }
-                    self.discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                    self.discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                 case .switchFromSession:
                     self.isSwitchingRepositories = false
                 }
@@ -1383,10 +1425,10 @@ final class AppModel {
                 switch mode {
                 case .initialAfterSignIn:
                     self.isAwaitingInitialGitHubGrant = false
-                    self.discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                    self.discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
                     self.phase = .needsRepoSelection
                 case .chooseNotes:
-                    self.discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                    self.discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
                 case .switchFromSession:
                     self.isSwitchingRepositories = false
                 }
@@ -1545,7 +1587,7 @@ final class AppModel {
     func selectRepository(_ repo: DiscoveredRepo, fromSettingsSwitch: Bool = false) async {
         guard !isSelectingRepository else { return }
         guard repo.isPrivate else {
-            discoveryState = .failed(RepoTarget.publicRepoMessage)
+            discoveryState = .failed(RepoTarget.localizedPublicRepoMessage)
             if fromSettingsSwitch || session != nil {
                 isPresentingRepoPicker = true
             }
@@ -1595,11 +1637,11 @@ final class AppModel {
                 signedInUser = fetched
                 user = fetched
             } catch GitHubError.unauthorized {
-                discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                 isPresentingRepoPicker = true
                 return
             } catch {
-                discoveryState = .failed("Couldn’t confirm your GitHub account. Check your connection and try again.")
+                discoveryState = .failed(String(localized: "Couldn’t confirm your GitHub account. Check your connection and try again."))
                 isPresentingRepoPicker = true
                 return
             }
@@ -1611,10 +1653,10 @@ final class AppModel {
                 signedInUser = fetched
                 user = fetched
             } catch GitHubError.unauthorized {
-                discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                 return
             } catch {
-                discoveryState = .failed("Couldn’t confirm your GitHub account. Check your connection and try again.")
+                discoveryState = .failed(String(localized: "Couldn’t confirm your GitHub account. Check your connection and try again."))
                 return
             }
         }
@@ -1622,7 +1664,7 @@ final class AppModel {
         guard let selection = try? repo.select(account: user),
               let base = try? sessions.baseFolder() else {
             onboardingLog.error("repository selection failed: could not build selection")
-            discoveryState = .failed("That notes repository could not be opened.")
+            discoveryState = .failed(String(localized: "That notes repository could not be opened."))
             if switchingExisting { isPresentingRepoPicker = true }
             return
         }
@@ -1640,22 +1682,22 @@ final class AppModel {
                 verifiedSelection = try await acct.discoveryClient().verifySelection(selection)
             } catch SelectionVerificationError.publicRepo, RepoTarget.GuardError.publicRepo {
                 onboardingLog.error("repository selection failed: public")
-                discoveryState = .failed(RepoTarget.publicRepoMessage)
+                discoveryState = .failed(RepoTarget.localizedPublicRepoMessage)
                 isPresentingRepoPicker = true
                 return
             } catch SelectionVerificationError.truncated {
                 onboardingLog.error("repository selection failed: too many repositories")
-                discoveryState = .failed(DiscoveryResult.truncatedMessage)
+                discoveryState = .failed(DiscoveryResult.localizedTruncatedMessage)
                 isPresentingRepoPicker = true
                 return
             } catch SelectionVerificationError.notListed {
                 onboardingLog.error("repository selection failed: not listed")
-                discoveryState = .failed("GitHub didn’t list \(repo.slug) under your approved notes. Try choosing it again.")
+                discoveryState = .failed(String(localized: "GitHub didn’t list \(repo.slug) under your approved notes. Try choosing it again."))
                 isPresentingRepoPicker = true
                 return
             } catch {
                 onboardingLog.error("repository selection failed: could not verify")
-                discoveryState = .failed("Couldn’t open \(repo.slug) right now. Check your connection and try again.")
+                discoveryState = .failed(String(localized: "Couldn’t open \(repo.slug) right now. Check your connection and try again."))
                 isPresentingRepoPicker = true
                 return
             }
@@ -1690,7 +1732,7 @@ final class AppModel {
                 await opened.engine.start()
             } catch {
                 onboardingLog.error("repository selection failed: could not open verified session")
-                phase = .failed("Could not open the local data.")
+                phase = .failed(String(localized: "Could not open the local data."))
             }
             return
         }
@@ -1727,16 +1769,16 @@ final class AppModel {
             await opened.engine.start()
         } catch SelectionVerificationError.publicRepo, RepoTarget.GuardError.publicRepo {
             onboardingLog.error("repository selection failed: public")
-            discoveryState = .failed(RepoTarget.publicRepoMessage)
+            discoveryState = .failed(RepoTarget.localizedPublicRepoMessage)
         } catch SelectionVerificationError.truncated {
             onboardingLog.error("repository selection failed: too many repositories")
-            discoveryState = .failed(DiscoveryResult.truncatedMessage)
+            discoveryState = .failed(DiscoveryResult.localizedTruncatedMessage)
         } catch SelectionVerificationError.notListed {
             onboardingLog.error("repository selection failed: not listed")
-            discoveryState = .failed("GitHub didn’t list \(repo.slug) under your approved notes. Try choosing it again.")
+            discoveryState = .failed(String(localized: "GitHub didn’t list \(repo.slug) under your approved notes. Try choosing it again."))
         } catch {
             onboardingLog.error("repository selection failed: could not open")
-            discoveryState = .failed("Couldn’t open \(repo.slug) right now. Check your connection and try again.")
+            discoveryState = .failed(String(localized: "Couldn’t open \(repo.slug) right now. Check your connection and try again."))
         }
     }
 
@@ -2044,6 +2086,161 @@ final class AppModel {
         }
     }
 
+    func registerActiveEditorBridge(_ bridge: EditorBridge) {
+        activeEditorBridge = bridge
+        activeEditorCanUndo = bridge.canUndo
+        activeEditorCanRedo = bridge.canRedo
+        activeEditorUndo = { [weak bridge] in bridge?.undo?() }
+        activeEditorRedo = { [weak bridge] in bridge?.redo?() }
+    }
+
+    func syncActiveEditorUndoState(from bridge: EditorBridge) {
+        guard activeEditorBridge === bridge else { return }
+        activeEditorCanUndo = bridge.canUndo
+        activeEditorCanRedo = bridge.canRedo
+    }
+
+    func unregisterActiveEditorBridge(_ bridge: EditorBridge) {
+        guard activeEditorBridge === bridge else { return }
+        activeEditorBridge = nil
+        activeEditorCanUndo = false
+        activeEditorCanRedo = false
+        activeEditorUndo = nil
+        activeEditorRedo = nil
+    }
+
+    var canUndoAction: Bool {
+        !actionUndoStack.isEmpty || !blackHoleSnapshots.isEmpty || !blackHoleDeletedPlaceholders.isEmpty
+    }
+
+    var canRedoAction: Bool {
+        !actionRedoStack.isEmpty
+    }
+
+    private func recordAction(_ record: NoteActionRecord) {
+        guard !isApplyingActionHistory else { return }
+        actionUndoStack.append(record)
+        if actionUndoStack.count > Self.maxActionHistoryDepth {
+            actionUndoStack.removeFirst(actionUndoStack.count - Self.maxActionHistoryDepth)
+        }
+        actionRedoStack.removeAll()
+    }
+
+    func undoLastAction() async {
+        guard session != nil, !isApplyingActionHistory else { return }
+        guard let record = actionUndoStack.popLast() else {
+            if !blackHoleSnapshots.isEmpty || !blackHoleDeletedPlaceholders.isEmpty {
+                await undoBlackHoleDelete()
+            }
+            return
+        }
+        isApplyingActionHistory = true
+        defer { isApplyingActionHistory = false }
+        switch record {
+        case let .delete(snapshots, placeholders):
+            undoDismissTask?.cancel()
+            undoDismissTask = nil
+            blackHole = nil
+            blackHoleSnapshots = []
+            blackHoleDeletedPlaceholders = []
+            await restoreDeletedRecords(snapshots: snapshots, placeholders: placeholders)
+            actionRedoStack.append(.delete(snapshots: snapshots, placeholders: placeholders))
+        case let .pin(previousStates, newPinned):
+            let toPin = previousStates.filter(\.wasPinned).map(\.path)
+            let toUnpin = previousStates.filter { !$0.wasPinned }.map(\.path)
+            if !toPin.isEmpty { await setPinned(true, paths: toPin) }
+            if !toUnpin.isEmpty { await setPinned(false, paths: toUnpin) }
+            actionRedoStack.append(.pin(previousStates: previousStates, newPinned: newPinned))
+        case let .move(pairs):
+            var updated: [MovePairRecord] = []
+            for pair in pairs.reversed() {
+                let originalFolder = SearchIndex.folder(of: pair.from)
+                let landed = await moveNote(path: pair.to, toFolder: originalFolder) ?? pair.from
+                updated.append(MovePairRecord(from: landed, to: pair.to))
+            }
+            actionRedoStack.append(.move(pairs: updated.reversed()))
+        case let .renameFolder(from, to):
+            let originalLeaf = String(from.split(separator: "/").last ?? Substring(from))
+            if case let .success(restored) = await renameFolder(path: to, to: originalLeaf) {
+                actionRedoStack.append(.renameFolder(from: restored, to: to))
+            }
+        }
+    }
+
+    func redoLastAction() async {
+        guard let s = session, !isApplyingActionHistory else { return }
+        guard let record = actionRedoStack.popLast() else { return }
+        isApplyingActionHistory = true
+        defer { isApplyingActionHistory = false }
+        switch record {
+        case let .delete(snapshots, placeholders):
+            let targetPaths = snapshots.map(\.path)
+            if let editor = openEditor, let openPath = editor.path,
+               targetPaths.contains(where: { PathPolicy.sameLocation($0, openPath) }) {
+                editor.discardForDelete()
+                openEditor = nil
+                activeEditorPath = nil
+                router?.replaceTop(with: nil)
+            }
+            for snap in snapshots {
+                do {
+                    try await Task.detached { try s.store.delete(path: snap.path) }.value
+                } catch {
+                    log.error("redo delete failed")
+                }
+            }
+            for placeholder in placeholders {
+                do {
+                    try await Task.detached { try s.store.delete(path: placeholder) }.value
+                } catch {
+                    log.error("redo placeholder delete failed")
+                }
+            }
+            selectedNotePaths = selectedNotePaths.filter { p in
+                !targetPaths.contains(where: { PathPolicy.sameLocation($0, p) })
+            }
+            await noteSaved()
+            syncImmediatelyIfReady()
+            actionUndoStack.append(.delete(snapshots: snapshots, placeholders: placeholders))
+        case let .pin(previousStates, newPinned):
+            await setPinned(newPinned, paths: previousStates.map(\.path))
+            actionUndoStack.append(.pin(previousStates: previousStates, newPinned: newPinned))
+        case let .move(pairs):
+            var updated: [MovePairRecord] = []
+            for pair in pairs {
+                let targetFolder = SearchIndex.folder(of: pair.to)
+                let landed = await moveNote(path: pair.from, toFolder: targetFolder) ?? pair.to
+                updated.append(MovePairRecord(from: pair.from, to: landed))
+            }
+            actionUndoStack.append(.move(pairs: updated))
+        case let .renameFolder(from, to):
+            let targetLeaf = String(to.split(separator: "/").last ?? Substring(to))
+            if case let .success(renamed) = await renameFolder(path: from, to: targetLeaf) {
+                actionUndoStack.append(.renameFolder(from: from, to: renamed))
+            }
+        }
+    }
+
+    private func restoreDeletedRecords(snapshots: [DeletedNoteSnapshot], placeholders: [String]) async {
+        guard let s = session, !snapshots.isEmpty || !placeholders.isEmpty else { return }
+        for snap in snapshots {
+            do {
+                try await Task.detached { _ = try s.store.restoreDeleted(path: snap.path, text: snap.text) }.value
+            } catch {
+                log.error("undo delete failed")
+            }
+        }
+        for placeholder in placeholders {
+            do {
+                try await Task.detached { _ = try s.store.restoreDeleted(path: placeholder, text: FolderPlaceholder.text) }.value
+            } catch {
+                log.error("undo placeholder restore failed")
+            }
+        }
+        await noteSaved()
+        syncImmediatelyIfReady()
+    }
+
     // MARK: selection (Mac)
 
     func isNoteSelected(_ path: String, detailRoute: Route?) -> Bool {
@@ -2151,6 +2348,7 @@ final class AppModel {
     func setPinned(_ pinned: Bool, paths: [String]) async {
         let unique = Self.uniquePaths(paths)
         guard !unique.isEmpty, let s = session else { return }
+        let previousStates = unique.map { PinStateRecord(path: $0, wasPinned: isPinned($0)) }
         for path in unique {
             if let editor = openEditor, let openPath = editor.path, sameBytes(openPath, path) {
                 if editor.isPinned != pinned {
@@ -2167,6 +2365,9 @@ final class AppModel {
             } catch {
                 log.error("pin toggle failed")
             }
+        }
+        if previousStates.contains(where: { $0.wasPinned != pinned }) {
+            recordAction(.pin(previousStates: previousStates, newPinned: pinned))
         }
         await noteSaved()
         syncImmediatelyIfReady()
@@ -2222,13 +2423,16 @@ final class AppModel {
         }.value
 
         var didChange = false
+        var changedPairs: [MovePairRecord] = []
         for pair in pairs where !sameBytes(pair.from, pair.to) {
             didChange = true
+            changedPairs.append(MovePairRecord(from: pair.from, to: pair.to))
             moved = pair
             changeTick += 1
             updateRoutesAfterNoteMove(from: pair.from, to: pair.to, destinationFolder: cleanDest)
         }
         if didChange {
+            recordAction(.move(pairs: changedPairs))
             await noteSaved()
             syncImmediatelyIfReady()
         }
@@ -2311,6 +2515,9 @@ final class AppModel {
             }
         }.value
         if case let .success(renamed) = localResult {
+            if !sameBytes(folder, renamed) {
+                recordAction(.renameFolder(from: folder, to: renamed))
+            }
             updateRoutesAfterFolderRelocation(from: folder, to: renamed)
             await noteSaved()
             syncImmediatelyIfReady()
@@ -2494,6 +2701,7 @@ final class AppModel {
         await noteSaved()
         // Ended during the deletes: its `dropSession` already cleared the snapshots, and no Undo appears.
         guard session === s else { return }
+        recordAction(.delete(snapshots: snaps, placeholders: []))
         withAnimation(.easeInOut(duration: 0.28)) {
             blackHole = .undo(count: snaps.count)
         }
@@ -2532,6 +2740,11 @@ final class AppModel {
         }.value
         if !paths.isEmpty, session === s, case .undo = blackHole {
             blackHoleDeletedPlaceholders = removedPlaceholders
+            if !removedPlaceholders.isEmpty, case let .delete(snaps, _)? = actionUndoStack.last {
+                actionUndoStack[actionUndoStack.count - 1] = .delete(snapshots: snaps, placeholders: removedPlaceholders)
+            }
+        } else if paths.isEmpty, !removedPlaceholders.isEmpty, session === s {
+            recordAction(.delete(snapshots: [], placeholders: removedPlaceholders))
         }
         await noteSaved()
         if paths.isEmpty {
@@ -2564,6 +2777,7 @@ final class AppModel {
         }
         await noteSaved()
         guard session === s else { return }
+        recordAction(.delete(snapshots: snaps, placeholders: blackHoleDeletedPlaceholders))
         blackHole = .undo(count: snaps.count)
         scheduleUndoDismiss()
     }
@@ -2576,23 +2790,17 @@ final class AppModel {
         blackHole = nil
         blackHoleSnapshots = []
         blackHoleDeletedPlaceholders = []
-        guard let s = session, !snaps.isEmpty || !placeholders.isEmpty else { return }
-        for snap in snaps {
-            do {
-                try await Task.detached { _ = try s.store.restoreDeleted(path: snap.path, text: snap.text) }.value
-            } catch {
-                log.error("undo delete failed")
+        guard session != nil, !snaps.isEmpty || !placeholders.isEmpty else { return }
+        if !isApplyingActionHistory {
+            if case let .delete(lastSnaps, _)? = actionUndoStack.last,
+               lastSnaps.map(\.path) == snaps.map(\.path) {
+                let popped = actionUndoStack.removeLast()
+                actionRedoStack.append(popped)
+            } else {
+                actionRedoStack.append(.delete(snapshots: snaps, placeholders: placeholders))
             }
         }
-        for placeholder in placeholders {
-            do {
-                try await Task.detached { _ = try s.store.restoreDeleted(path: placeholder, text: FolderPlaceholder.text) }.value
-            } catch {
-                log.error("undo placeholder restore failed")
-            }
-        }
-        await noteSaved()
-        syncImmediatelyIfReady()
+        await restoreDeletedRecords(snapshots: snaps, placeholders: placeholders)
     }
 
     func dismissBlackHoleUndo() {
@@ -2799,8 +3007,12 @@ final class AppModel {
         await task.value
     }
 
-    static let unlinkedNotesMessage = "The notes on this device aren’t tied to a GitHub account yet. Choose Sign out and wipe, then connect again. Your notes on GitHub aren’t touched."
-    static let accountCheckCouldNotRunMessage = "We couldn’t check which GitHub account you used. Check your connection and try again."
+    static var unlinkedNotesMessage: String {
+        String(localized: "The notes on this device aren’t tied to a GitHub account yet. Choose Sign out and wipe, then connect again. Your notes on GitHub aren’t touched.")
+    }
+    static var accountCheckCouldNotRunMessage: String {
+        String(localized: "We couldn’t check which GitHub account you used. Check your connection and try again.")
+    }
 
     /// Records why a sign-in was not accepted, where the person will see it, and says so to the caller.
     private func refuseSignIn(_ message: String, differentAccount: Bool = false) -> SignInOutcome {
@@ -2819,12 +3031,12 @@ final class AppModel {
         // A demo or sample session never accepts a real sign-in.
         if options.demo || sampleMode || session?.isDemo == true {
             onboardingLog.info("signedIn: refused, sample notes in use")
-            return refuseSignIn("You’re using sample notes. Leave them from Settings, then connect GitHub.")
+            return refuseSignIn(String(localized: "You’re using sample notes. Leave them from Settings, then connect GitHub."))
         }
         guard let acct = account else {
             onboardingLog.error("signedIn: refused, no account")
             showSignIn = false
-            let message = "Brain Notes couldn’t finish connecting. Close and reopen the app, then try again."
+            let message = String(localized: "Brain Notes couldn’t finish connecting. Close and reopen the app, then try again.")
             phase = .failed(message)
             return .refused(message, differentAccount: false)
         }
@@ -2867,7 +3079,7 @@ final class AppModel {
             } catch {
                 onboardingLog.error("signedIn: could not store the sign-in")
                 showSignIn = false
-                let message = "Could not store the sign-in in the Keychain."
+                let message = String(localized: "Could not store the sign-in in the Keychain.")
                 phase = .failed(message)
                 return .refused(message, differentAccount: false)
             }
@@ -2906,7 +3118,7 @@ final class AppModel {
                     launchRepairAndVerify(session: s, stored: refreshedSelection, account: acct)
                 } catch {
                     onboardingLog.error("signedIn: could not open the local data")
-                    let message = "Could not open the local data."
+                    let message = String(localized: "Could not open the local data.")
                     phase = .failed(message)
                     return .refused(message, differentAccount: false)
                 }
@@ -2924,7 +3136,7 @@ final class AppModel {
         guard let base = try? sessions.baseFolder() else {
             onboardingLog.error("signedIn: could not open the local data")
             showSignIn = false
-            let message = "Could not open the local data."
+            let message = String(localized: "Could not open the local data.")
             phase = .failed(message)
             return .refused(message, differentAccount: false)
         }
@@ -2946,7 +3158,7 @@ final class AppModel {
         } catch {
             onboardingLog.error("signedIn: could not store the sign-in")
             showSignIn = false
-            let message = "Could not store the sign-in in the Keychain."
+            let message = String(localized: "Could not store the sign-in in the Keychain.")
             phase = .failed(message)
             return .refused(message, differentAccount: false)
         }
@@ -2972,7 +3184,7 @@ final class AppModel {
                 onboardingLog.error("signedIn: initial account check unauthorized")
                 isAwaitingInitialGitHubGrant = false
                 signedInUser = nil
-                discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+                discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
                 phase = .needsRepoSelection
                 return .connected
             } catch {
@@ -2981,7 +3193,7 @@ final class AppModel {
                 isAwaitingInitialGitHubGrant = false
                 repoSelectionAutoSelect = true
                 signedInUser = nil
-                discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+                discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
                 phase = .needsRepoSelection
                 return .connected
             }
@@ -2995,7 +3207,7 @@ final class AppModel {
             onboardingLog.error("signedIn: initial installation check unauthorized")
             isAwaitingInitialGitHubGrant = false
             signedInUser = nil
-            discoveryState = .failed("GitHub didn’t accept this sign-in. Sign out and connect again.")
+            discoveryState = .failed(String(localized: "GitHub didn’t accept this sign-in. Sign out and connect again."))
             phase = .needsRepoSelection
             return .connected
         } catch {
@@ -3003,7 +3215,7 @@ final class AppModel {
             onboardingLog.error("signedIn: initial installation check failed")
             isAwaitingInitialGitHubGrant = false
             repoSelectionAutoSelect = true
-            discoveryState = .failed("Couldn’t reach GitHub to load your notes list. Check your connection and try again.")
+            discoveryState = .failed(String(localized: "Couldn’t reach GitHub to load your notes list. Check your connection and try again."))
             phase = .needsRepoSelection
             return .connected
         }
@@ -3029,7 +3241,7 @@ final class AppModel {
             preferredAccountLogin: user.login
         ) else {
             isAwaitingInitialGitHubGrant = false
-            discoveryState = .failed("This app build has an invalid GitHub App address.")
+            discoveryState = .failed(String(localized: "This app build has an invalid GitHub App address."))
             phase = .needsRepoSelection
             return .connected
         }
@@ -3181,9 +3393,13 @@ final class AppModel {
     }
 
     /// Shown instead of Connect when the notes outlived a wipe: the user must know they are still here.
-    static let wipeFailedMessage = "You're signed out, but some notes could not be deleted from this device. Open Brain Notes again, sign in, and choose Sign out and wipe in Settings to try again."
+    static var wipeFailedMessage: String {
+        String(localized: "You're signed out, but some notes could not be deleted from this device. Open Brain Notes again, sign in, and choose Sign out and wipe in Settings to try again.")
+    }
 
-    static let repoSwitchWipeFailedMessage = "Some notes from the previous repository could not be deleted from this device. Open Brain Notes again and choose Sign out and wipe in Settings before switching."
+    static var repoSwitchWipeFailedMessage: String {
+        String(localized: "Some notes from the previous repository could not be deleted from this device. Open Brain Notes again and choose Sign out and wipe in Settings before switching.")
+    }
 }
 
 /// How the model opens its account and sessions. Tests pass their own: tokens in memory, a transport that refuses

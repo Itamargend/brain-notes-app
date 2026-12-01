@@ -210,7 +210,7 @@ private final class TableCellView: UIView {
         label.lineBreakMode = .byWordWrapping
         addSubview(label)
         isAccessibilityElement = true
-        accessibilityHint = "Double-tap to edit"
+        accessibilityHint = String(localized: "Double-tap to edit")
     }
 
     @available(*, unavailable)
@@ -258,10 +258,10 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     private let plate = UIView()
     private var cells: [[TableCellView]] = []
     private let ring = UIView()
-    private let rowHandle = TableGridButton(symbol: "ellipsis", pointSize: 11, label: "Row Options", identifier: "editor.table.rowHandle")
-    private let columnHandle = TableGridButton(symbol: "ellipsis", pointSize: 11, label: "Column Options", identifier: "editor.table.columnHandle")
-    private let addRow = TableGridButton(symbol: "plus", pointSize: 12, label: "Add Row", identifier: "editor.table.addRow")
-    private let addColumn = TableGridButton(symbol: "plus", pointSize: 12, label: "Add Column", identifier: "editor.table.addColumn")
+    private let rowHandle = TableGridButton(symbol: "ellipsis", pointSize: 11, label: String(localized: "Row Options"), identifier: "editor.table.rowHandle")
+    private let columnHandle = TableGridButton(symbol: "ellipsis", pointSize: 11, label: String(localized: "Column Options"), identifier: "editor.table.columnHandle")
+    private let addRow = TableGridButton(symbol: "plus", pointSize: 12, label: String(localized: "Add Row"), identifier: "editor.table.addRow")
+    private let addColumn = TableGridButton(symbol: "plus", pointSize: 12, label: String(localized: "Add Column"), identifier: "editor.table.addColumn")
     private(set) var editor: TableCellEditor?
     private var editorCell: GridCell?
     private var state: TableGridState?

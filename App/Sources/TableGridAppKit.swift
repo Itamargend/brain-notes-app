@@ -7,7 +7,7 @@ import BrainNotesKit
 // right click has every table command.
 
 /// The text view that edits the cell with the focus. It keeps no undo of its own: a cell's edits go into the note, and the
-/// window's undo stack holds them there.
+/// note's dedicated undo manager holds them there.
 final class TableCellEditor: NSTextView {
     weak var overlay: TableOverlay?
     private var isConfigured = false
@@ -268,10 +268,10 @@ final class TableGridView: NSView {
     private let plate = FlippedView()
     private var cells: [[TableCellView]] = []
     private let ring = NSView()
-    private let rowHandle = TableGridButton(symbol: "ellipsis", label: "Row Options", identifier: "editor.table.rowHandle")
-    private let columnHandle = TableGridButton(symbol: "ellipsis", label: "Column Options", identifier: "editor.table.columnHandle")
-    private let addRow = TableGridButton(symbol: "plus", label: "Add Row", identifier: "editor.table.addRow")
-    private let addColumn = TableGridButton(symbol: "plus", label: "Add Column", identifier: "editor.table.addColumn")
+    private let rowHandle = TableGridButton(symbol: "ellipsis", label: String(localized: "Row Options"), identifier: "editor.table.rowHandle")
+    private let columnHandle = TableGridButton(symbol: "ellipsis", label: String(localized: "Column Options"), identifier: "editor.table.columnHandle")
+    private let addRow = TableGridButton(symbol: "plus", label: String(localized: "Add Row"), identifier: "editor.table.addRow")
+    private let addColumn = TableGridButton(symbol: "plus", label: String(localized: "Add Column"), identifier: "editor.table.addColumn")
     private(set) var editor: TableCellEditor?
     private var state: TableGridState?
 

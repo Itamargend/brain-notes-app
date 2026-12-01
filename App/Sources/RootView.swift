@@ -154,7 +154,7 @@ private struct RepoIssueView: View {
         }
     }
 
-    private var chooseButtonTitle: String {
+    private var chooseButtonTitle: LocalizedStringKey {
         if case .publicRepo = issue {
             return "Choose different notes"
         }
@@ -213,7 +213,7 @@ private struct SplitRoot: View {
         } detail: {
             Group {
                 if app.selectedNotePaths.count > 1 {
-                    ContentUnavailableView("\(app.selectedNotePaths.count) Notes Selected", systemImage: "doc.on.doc")
+                    ContentUnavailableView(String(localized: "\(app.selectedNotePaths.count) Notes Selected"), systemImage: "doc.on.doc")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("detail.multiSelect")
                         #if os(macOS)
@@ -257,6 +257,18 @@ private struct SplitRoot: View {
 /// `[New Note | •••]` pill stays permanently anchored to the middle column without shifting on selection.
 private struct MacEmptyDetailToolbar: ToolbarContent {
     var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) {
+            Button {} label: {
+                Label("Undo", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Label("Redo", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(true)
+        }
+        ToolbarSpacer(.fixed)
         ToolbarItemGroup(placement: .automatic) {
             Button {} label: {
                 Label("Text Style", systemImage: "textformat")
@@ -321,13 +333,13 @@ struct RouteScreen: View {
     var body: some View {
         switch route {
         case .allNotes:
-            NoteListView(folder: NoteListView.allNotesToken, title: "All Notes")
+            NoteListView(folder: NoteListView.allNotesToken, title: String(localized: "All Notes"))
         case .rootNotes:
-            NoteListView(folder: "", title: "Notes")
+            NoteListView(folder: "", title: String(localized: "Notes"))
         case let .folder(path):
             NoteListView(folder: path, title: path.split(separator: "/").last.map(String.init) ?? path)
         case .inbox:
-            NoteListView(folder: PathPolicy.inboxFolder, title: "Inbox")
+            NoteListView(folder: PathPolicy.inboxFolder, title: String(localized: "Inbox"))
         case let .note(path):
             NoteScreen(path: path)
         case let .compose(folder, _):

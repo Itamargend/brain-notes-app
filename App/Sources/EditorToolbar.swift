@@ -35,6 +35,7 @@ final class EditorBridge {
     @ObservationIgnored var presentFind: (() -> Void)?
     @ObservationIgnored var focusEditorAndApply: ((EditorAction?) -> Void)?
     @ObservationIgnored var onEditorFocused: (() -> Void)?
+    @ObservationIgnored var onUndoStateChanged: (() -> Void)?
 
     func presentLinkEditor(for match: MarkdownEdits.LinkMatch? = nil) {
         let target = match ?? activeFormat.link
@@ -107,29 +108,29 @@ enum EditorAction: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .title: "Title"
-        case .heading: "Heading"
-        case .subheading: "Subheading"
-        case .body: "Body"
-        case .monostyled: "Monostyled"
-        case .bold: "Bold"
-        case .italic: "Italic"
-        case .underline: "Underline"
-        case .strikethrough: "Strikethrough"
-        case .highlight: "Highlight"
-        case .code: "Code"
-        case .checklist: "Checklist"
-        case .bullet: "Bulleted List"
-        case .dashed: "Dashed List"
-        case .numbered: "Numbered List"
-        case .quote: "Block Quote"
-        case .indent: "Indent"
-        case .outdent: "Outdent"
-        case .moveUp: "Move Up"
-        case .moveDown: "Move Down"
-        case .link: "Add Link…"
-        case .table: "Table"
-        case .direction: "Switch Between Right to Left and Left to Right"
+        case .title: String(localized: "Title")
+        case .heading: String(localized: "Heading")
+        case .subheading: String(localized: "Subheading")
+        case .body: String(localized: "Body")
+        case .monostyled: String(localized: "Monostyled")
+        case .bold: String(localized: "Bold")
+        case .italic: String(localized: "Italic")
+        case .underline: String(localized: "Underline")
+        case .strikethrough: String(localized: "Strikethrough")
+        case .highlight: String(localized: "Highlight")
+        case .code: String(localized: "Code")
+        case .checklist: String(localized: "Checklist")
+        case .bullet: String(localized: "Bulleted List")
+        case .dashed: String(localized: "Dashed List")
+        case .numbered: String(localized: "Numbered List")
+        case .quote: String(localized: "Block Quote")
+        case .indent: String(localized: "Indent")
+        case .outdent: String(localized: "Outdent")
+        case .moveUp: String(localized: "Move Up")
+        case .moveDown: String(localized: "Move Down")
+        case .link: String(localized: "Add Link…")
+        case .table: String(localized: "Table")
+        case .direction: String(localized: "Switch Between Right to Left and Left to Right")
         }
     }
 
@@ -304,9 +305,9 @@ struct FormatPopoverView: View {
                         bridge.applyHighlight?(color, bridge.activeFormat.highlight != nil)
                     } label: {
                         if (bridge.activeFormat.highlight ?? bridge.selectedHighlightColor) == color {
-                            Label(color.label, systemImage: "checkmark")
+                            Label(color.localizedLabel, systemImage: "checkmark")
                         } else {
-                            Text(color.label)
+                            Text(color.localizedLabel)
                         }
                     }
                 }
@@ -325,7 +326,7 @@ struct FormatPopoverView: View {
 
     private func inlineToggle<Content: View>(
         isActive: Bool,
-        label: String,
+        label: LocalizedStringKey,
         id: String,
         action: @escaping () -> Void,
         @ViewBuilder content: () -> Content
@@ -554,9 +555,9 @@ struct PhoneFormatSheetView: View {
                             bridge.applyHighlight?(color, bridge.activeFormat.highlight != nil)
                         } label: {
                             if (bridge.activeFormat.highlight ?? bridge.selectedHighlightColor) == color {
-                                Label(color.label, systemImage: "checkmark")
+                                Label(color.localizedLabel, systemImage: "checkmark")
                             } else {
-                                Text(color.label)
+                                Text(color.localizedLabel)
                             }
                         }
                     }
@@ -677,7 +678,7 @@ struct PhoneFormatSheetView: View {
 
     private func segmentedButton<Content: View>(
         isActive: Bool,
-        label: String,
+        label: LocalizedStringKey,
         id: String,
         action: @escaping () -> Void,
         @ViewBuilder content: () -> Content
@@ -704,6 +705,7 @@ struct PhoneFormatSheetView: View {
 struct LinkEditorSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.layoutDirection) private var layoutDirection
 
     let draft: EditorBridge.LinkDraft
     let currentNotePath: String?
@@ -770,7 +772,7 @@ struct LinkEditorSheet: View {
 
                 Spacer()
 
-                Text(draft.existing == nil ? "Add Link" : "Edit Link")
+                Text(draft.existing == nil ? LocalizedStringKey("Add Link") : LocalizedStringKey("Edit Link"))
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
 
@@ -791,7 +793,7 @@ struct LinkEditorSheet: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canCommit)
-                .accessibilityLabel(draft.existing == nil ? "Add Link" : "Done")
+                .accessibilityLabel(draft.existing == nil ? LocalizedStringKey("Add Link") : LocalizedStringKey("Done"))
                 .accessibilityIdentifier("link.save")
             }
             .padding(.horizontal, 18)
@@ -861,7 +863,8 @@ struct LinkEditorSheet: View {
                                     .textFieldStyle(.plain)
                                     .font(.body)
                                     .foregroundStyle(.white)
-                                    .multilineTextAlignment(NoteText.isRightToLeft(destination) ? .trailing : .leading)
+                                    .multilineTextAlignment(.leading)
+                                    .paragraphDirection(rightToLeft: destination.isEmpty ? (layoutDirection == .rightToLeft) : NoteText.isRightToLeft(destination))
                                     .autocorrectionDisabled()
                                     .textInputAutocapitalization(.never)
                                     .submitLabel(.done)
@@ -909,7 +912,7 @@ struct LinkEditorSheet: View {
                     if selectedNote == nil, !suggestions.isEmpty, !looksLikeExternalURL(destination) {
                         let visibleNotes = Array(suggestions.prefix(3))
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Notes" : "Matching Notes")
+                            Text(destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? LocalizedStringKey("Notes") : LocalizedStringKey("Matching Notes"))
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 4)
@@ -938,7 +941,7 @@ struct LinkEditorSheet: View {
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
-                                            Image(systemName: "arrow.up.left")
+                                            Image(systemName: "arrow.up.backward")
                                                 .font(.system(size: 11, weight: .semibold))
                                                 .foregroundStyle(.tertiary)
                                         }
@@ -981,7 +984,8 @@ struct LinkEditorSheet: View {
                                 .textFieldStyle(.plain)
                                 .font(.body)
                                 .foregroundStyle(.white)
-                                .multilineTextAlignment(NoteText.isRightToLeft(title) ? .trailing : .leading)
+                                .multilineTextAlignment(.leading)
+                                .paragraphDirection(rightToLeft: title.isEmpty ? (layoutDirection == .rightToLeft) : NoteText.isRightToLeft(title))
                                 .submitLabel(.done)
                                 .focused($focusedField, equals: .title)
                                 .onSubmit {
@@ -1051,7 +1055,7 @@ struct LinkEditorSheet: View {
     #else
     private var macBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(draft.existing == nil ? "Add Link" : "Edit Link")
+            Text(draft.existing == nil ? LocalizedStringKey("Add Link") : LocalizedStringKey("Edit Link"))
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 6) {
@@ -1101,6 +1105,8 @@ struct LinkEditorSheet: View {
                 } else {
                     TextField("Website URL or note title", text: $destination)
                         .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.leading)
+                        .paragraphDirection(rightToLeft: destination.isEmpty ? (layoutDirection == .rightToLeft) : NoteText.isRightToLeft(destination))
                         .autocorrectionDisabled()
                         .onChange(of: destination) { _, newValue in
                             if newValue != selectedNote?.title {
@@ -1160,6 +1166,8 @@ struct LinkEditorSheet: View {
                     .foregroundStyle(.secondary)
                 TextField("Optional display text", text: $title)
                     .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .paragraphDirection(rightToLeft: title.isEmpty ? (layoutDirection == .rightToLeft) : NoteText.isRightToLeft(title))
                     .accessibilityIdentifier("link.title")
             }
 
@@ -1181,7 +1189,7 @@ struct LinkEditorSheet: View {
                 Button("Cancel", role: .cancel) {
                     dismiss()
                 }
-                Button(draft.existing == nil ? "Add Link" : "Done") {
+                Button(draft.existing == nil ? LocalizedStringKey("Add Link") : LocalizedStringKey("Done")) {
                     Task { await commit() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -1274,7 +1282,7 @@ struct LinkEditorSheet: View {
         }
 
         guard let safe = PathPolicy.safeExternalURL(candidateURL) else {
-            errorMessage = "Enter a valid https:// or mailto: link, or choose a note."
+            errorMessage = String(localized: "Enter a valid https:// or mailto: link, or choose a note.")
             return
         }
         let display = rawTitle.isEmpty ? (safe.host ?? safe.absoluteString) : rawTitle
@@ -1364,7 +1372,7 @@ final class EditorKeyboardBar: UIView {
             return b
         }
 
-        formatButton = button(symbol: "textformat", label: "Text Style", identifier: "editor.bar.format")
+        formatButton = button(symbol: "textformat", label: String(localized: "Text Style"), identifier: "editor.bar.format")
         formatButton.addAction(UIAction { [weak coordinator, weak textView] _ in
             guard let coordinator, let textView else { return }
             coordinator.openFormatPopover(from: textView)
@@ -1559,8 +1567,49 @@ extension FocusedValues {
     }
 }
 
-/// The Mac's Format menu.
+/// Tracks whether a non-editor `NSText` (such as Search, Link sheet, or folder rename TextField) currently owns focus
+/// so `Edit → Undo` / `Redo` stays enabled for native text fields without blocking note-level or editor undo.
+@MainActor @Observable
+final class MacTextFieldFocusTracker {
+    static let shared = MacTextFieldFocusTracker()
+
+    private(set) var isNonEditorTextFocused = false
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSText.didBeginEditingNotification, object: nil, queue: .main) { [weak self] note in
+            let isNonEditor = !(note.object is EditorTextView) && !(note.object is TableCellEditor)
+            MainActor.assumeIsolated {
+                if isNonEditor { self?.isNonEditorTextFocused = true }
+            }
+        })
+        observers.append(center.addObserver(forName: NSText.didEndEditingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refresh()
+            }
+        })
+        observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refresh()
+            }
+        })
+    }
+
+    func refresh() {
+        if let text = NSApp.keyWindow?.firstResponder as? NSText,
+           !(text is EditorTextView),
+           !(text is TableCellEditor) {
+            isNonEditorTextFocused = true
+        } else {
+            isNonEditorTextFocused = false
+        }
+    }
+}
+
+/// The Mac's Edit (Undo/Redo) and Format menus.
 struct FormatCommands: Commands {
+    let app: AppModel
     @FocusedValue(\.editorIsOpen) private var editorIsOpen
     @FocusedValue(\.editorOpenLink) private var editorOpenLink
 
@@ -1569,7 +1618,77 @@ struct FormatCommands: Commands {
             .disabled(editorIsOpen != true)
     }
 
+    private var canPerformUndo: Bool {
+        MacTextFieldFocusTracker.shared.isNonEditorTextFocused
+            || app.activeEditorCanUndo
+            || app.canUndoAction
+    }
+
+    private var canPerformRedo: Bool {
+        MacTextFieldFocusTracker.shared.isNonEditorTextFocused
+            || app.activeEditorCanRedo
+            || app.canRedoAction
+    }
+
+    private func performUndo() {
+        if let responder = NSApp.keyWindow?.firstResponder as? NSText,
+           !(responder is EditorTextView),
+           !(responder is TableCellEditor) {
+            if let um = responder.undoManager, um.canUndo {
+                um.undo()
+            }
+            return
+        }
+        if app.activePane == .editor, app.activeEditorCanUndo, let editorUndo = app.activeEditorUndo {
+            editorUndo()
+            return
+        }
+        if app.canUndoAction {
+            Task { await app.undoLastAction() }
+            return
+        }
+        if app.activeEditorCanUndo, let editorUndo = app.activeEditorUndo {
+            editorUndo()
+        }
+    }
+
+    private func performRedo() {
+        if let responder = NSApp.keyWindow?.firstResponder as? NSText,
+           !(responder is EditorTextView),
+           !(responder is TableCellEditor) {
+            if let um = responder.undoManager, um.canRedo {
+                um.redo()
+            }
+            return
+        }
+        if app.activePane == .editor, app.activeEditorCanRedo, let editorRedo = app.activeEditorRedo {
+            editorRedo()
+            return
+        }
+        if app.canRedoAction {
+            Task { await app.redoLastAction() }
+            return
+        }
+        if app.activeEditorCanRedo, let editorRedo = app.activeEditorRedo {
+            editorRedo()
+        }
+    }
+
     var body: some Commands {
+        CommandGroup(replacing: .undoRedo) {
+            Button("Undo") {
+                performUndo()
+            }
+            .keyboardShortcut("z", modifiers: .command)
+            .disabled(!canPerformUndo)
+
+            Button("Redo") {
+                performRedo()
+            }
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(!canPerformRedo)
+        }
+
         CommandMenu("Format") {
             item(.title).keyboardShortcut("1", modifiers: .command)
             item(.heading).keyboardShortcut("2", modifiers: .command)

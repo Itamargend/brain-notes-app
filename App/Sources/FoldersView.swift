@@ -94,7 +94,7 @@ struct FoldersView: View {
                 if app.snapshot.attention > 0 {
                     RouteLink(.attention, contextRowID: nil, inList: false) {
                         CountRow(
-                            title: "Needs attention",
+                            title: String(localized: "Needs attention"),
                             systemImage: "exclamationmark.circle.fill",
                             tint: .red,
                             count: app.snapshot.attention,
@@ -110,7 +110,7 @@ struct FoldersView: View {
                 MacSidebarSmartRow(
                     route: .allNotes,
                     rowID: "smart:allNotes",
-                    title: "All Notes",
+                    title: String(localized: "All Notes"),
                     systemImage: "folder",
                     count: app.noteCount,
                     accessibilityID: "home.allNotes",
@@ -120,7 +120,7 @@ struct FoldersView: View {
                 MacSidebarSmartRow(
                     route: .inbox,
                     rowID: "smart:inbox",
-                    title: "Inbox",
+                    title: String(localized: "Inbox"),
                     systemImage: "tray",
                     count: app.inboxCount,
                     accessibilityID: "home.inbox",
@@ -130,7 +130,7 @@ struct FoldersView: View {
                 MacSidebarSmartRow(
                     route: .rootNotes,
                     rowID: "smart:rootNotes",
-                    title: "Notes",
+                    title: String(localized: "Notes"),
                     systemImage: "note.text",
                     count: app.rootNotes.count,
                     accessibilityID: "home.rootNotes",
@@ -182,25 +182,25 @@ struct FoldersView: View {
             if app.snapshot.attention > 0 {
                 Section {
                     RouteLink(.attention) {
-                        CountRow(title: "Needs attention", systemImage: "exclamationmark.circle.fill", tint: .red, count: app.snapshot.attention)
+                        CountRow(title: String(localized: "Needs attention"), systemImage: "exclamationmark.circle.fill", tint: .red, count: app.snapshot.attention)
                     }
                     .accessibilityIdentifier("home.attention")
                 }
             }
-            Section(router.usesStack ? "Inbox" : "Notes") {
+            Section(router.usesStack ? LocalizedStringKey("Inbox") : LocalizedStringKey("Notes")) {
                 RouteLink(.allNotes) {
-                    CountRow(title: "All Notes", systemImage: "folder", count: app.noteCount)
+                    CountRow(title: String(localized: "All Notes"), systemImage: "folder", count: app.noteCount)
                 }
                 .accessibilityIdentifier("home.allNotes")
 
                 RouteLink(.inbox) {
-                    CountRow(title: "Inbox", systemImage: "tray", count: app.inboxCount)
+                    CountRow(title: String(localized: "Inbox"), systemImage: "tray", count: app.inboxCount)
                 }
                 .accessibilityIdentifier("home.inbox")
 
                 if !router.usesStack {
                     RouteLink(.rootNotes) {
-                        CountRow(title: "Notes", systemImage: "note.text", count: app.rootNotes.count)
+                        CountRow(title: String(localized: "Notes"), systemImage: "note.text", count: app.rootNotes.count)
                     }
                     .accessibilityIdentifier("home.rootNotes")
                 }
@@ -336,7 +336,7 @@ struct CountRow: View {
 #if os(macOS)
 private struct MacSidebarSectionHeader: View {
     @Environment(\.colorScheme) private var scheme
-    let title: String
+    let title: LocalizedStringKey
 
     var body: some View {
         Text(title)
@@ -416,15 +416,14 @@ private struct MacSidebarRow<MenuContent: View>: View {
                         onToggleExpand()
                     }
                 } label: {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(activeSelected ? Color.white.opacity(0.9) : (scheme == .dark ? Color.white.opacity(0.5) : Color.secondary))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 14, height: 18)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isExpanded ? "Collapse \(title)" : "Expand \(title)")
+                .accessibilityLabel(isExpanded ? String(localized: "Collapse \(title)") : String(localized: "Expand \(title)"))
             } else {
                 Spacer().frame(width: 14)
             }
@@ -463,7 +462,7 @@ private struct MacSidebarRow<MenuContent: View>: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .accessibilityLabel("Actions for \(title)")
+                    .accessibilityLabel(String(localized: "Actions for \(title)"))
                     .accessibilityIdentifier(moreButtonIdentifier)
                 } else {
                     Text(count, format: .number)
@@ -617,13 +616,13 @@ struct FolderRow: View {
                     case .success:
                         break
                     case .failure(.noName):
-                        folderProblem = "A folder needs a name."
+                        folderProblem = String(localized: "A folder needs a name.")
                     case .failure(.alreadyExists):
-                        folderProblem = "There is already a folder with that name here."
+                        folderProblem = String(localized: "There is already a folder with that name here.")
                     case .failure(.notAllowed):
-                        folderProblem = "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
+                        folderProblem = String(localized: "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.")
                     case .failure(.containsOtherFiles):
-                        folderProblem = "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together."
+                        folderProblem = String(localized: "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together.")
                     }
                 }
             }
@@ -631,8 +630,8 @@ struct FolderRow: View {
         }
         .alert(
             node.totalCount == 0
-                ? "Delete empty folder “\(node.name)”?"
-                : "Delete \(node.totalCount) \(node.totalCount == 1 ? "note" : "notes") in \(node.name)?",
+                ? String(localized: "Delete empty folder “\(node.name)”?")
+                : String(localized: "Delete \(node.totalCount) notes in \(node.name)?"),
             isPresented: $confirmDelete
         ) {
             Button("Delete", role: .destructive) {
@@ -777,11 +776,11 @@ struct FolderRow: View {
         case .success:
             break
         case .failure(.containsOtherFiles):
-            folderProblem = "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together."
+            folderProblem = String(localized: "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together.")
         case .failure(.alreadyExists):
-            folderProblem = "There is already a folder with that name there."
+            folderProblem = String(localized: "There is already a folder with that name there.")
         case .failure(.noName), .failure(.notAllowed):
-            folderProblem = "This folder can't be moved there."
+            folderProblem = String(localized: "This folder can't be moved there.")
         }
     }
 
@@ -849,13 +848,13 @@ struct SyncStatusButton: View {
     private var action: StatusAction? {
         switch app.snapshot.state {
         case .signedOut:
-            StatusAction(title: "Sign In Again") { app.showSignIn = true }
+            StatusAction(title: String(localized: "Sign In Again")) { app.showSignIn = true }
         case .needsAttention:
-            StatusAction(title: "Open Needs Attention") { router.open(.attention) }
+            StatusAction(title: String(localized: "Open Needs Attention")) { router.open(.attention) }
         case .offline, .retrying, .idle:
-            StatusAction(title: "Sync Now") { Task { await app.syncNow() } }
+            StatusAction(title: String(localized: "Sync Now")) { Task { await app.syncNow() } }
         case .paused, .accessLost, .publicRepo, .repoTooLarge:
-            StatusAction(title: "Open Settings") { router.open(.settings) }
+            StatusAction(title: String(localized: "Open Settings")) { router.open(.settings) }
         default:
             nil
         }
@@ -897,11 +896,11 @@ private struct NewFolderPrompt: ViewModifier {
             case let .success(path):
                 router.open(.folder(path))
             case .failure(.noName):
-                problem = "A folder needs a name."
+                problem = String(localized: "A folder needs a name.")
             case .failure(.alreadyExists):
-                problem = "There is already a folder with that name here."
+                problem = String(localized: "There is already a folder with that name here.")
             case .failure(.notAllowed), .failure(.containsOtherFiles):
-                problem = "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
+                problem = String(localized: "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.")
             }
         }
     }

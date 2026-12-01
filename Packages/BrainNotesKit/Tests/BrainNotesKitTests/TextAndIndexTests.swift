@@ -571,9 +571,14 @@ import Testing
 
         // List preferences persist inside store.root/ui-prefs.json without UserDefaults.
         let prefsStore = FileListPreferencesStore(store: s)
-        let custom = ListPreferences(sortBy: .title, newestFirst: false, titleAscending: false, groupByDate: false, pinnedCollapsed: true)
+        #expect(ListPreferences().hideWhenInactive == false)
+        let custom = ListPreferences(sortBy: .title, newestFirst: false, titleAscending: false, groupByDate: false, pinnedCollapsed: true, hideWhenInactive: true)
         prefsStore.save(custom)
         #expect(prefsStore.load() == custom)
+        // Legacy ui-prefs.json without hideWhenInactive decodes cleanly with hideWhenInactive == false.
+        let legacyJSON = Data("{\"sortBy\":\"dateEdited\",\"newestFirst\":true,\"titleAscending\":true,\"groupByDate\":true,\"pinnedCollapsed\":false}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(ListPreferences.self, from: legacyJSON)
+        #expect(decodedLegacy.hideWhenInactive == false)
         let notes = await s.index.notes(inFolder: "archive/concepts")
         #expect(!notes.isEmpty)
         #expect(notes.allSatisfy { $0.created != nil })

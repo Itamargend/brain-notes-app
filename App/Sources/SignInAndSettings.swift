@@ -105,7 +105,7 @@ final class SignInModel {
         }
         guard let flow = app.deviceFlow() else {
             onboardingLog.error("code not requested: sign-in not set up")
-            step = .failed("GitHub sign-in isn’t set up in this version of the app yet.")
+            step = .failed(String(localized: "GitHub sign-in isn’t set up in this version of the app yet."))
             return
         }
         onboardingLog.info("code requested")
@@ -121,7 +121,7 @@ final class SignInModel {
             } catch {
                 guard let self, !Task.isCancelled, self.generation == gen else { return }
                 onboardingLog.error("code request failed")
-                self.step = .failed("Couldn’t get a code from GitHub. Check your connection and try again.")
+                self.step = .failed(String(localized: "Couldn’t get a code from GitHub. Check your connection and try again."))
             }
         }
     }
@@ -282,7 +282,7 @@ final class SignInModel {
             finish(.denied, code: code)
         case .fatal:
             onboardingLog.error("poll outcome: refused by GitHub")
-            finish(.failed("GitHub couldn’t finish connecting. Try again in a moment."), code: code)
+            finish(.failed(String(localized: "GitHub couldn’t finish connecting. Try again in a moment.")), code: code)
         }
     }
 
@@ -320,12 +320,12 @@ final class SignInModel {
             } catch GitHubError.unauthorized {
                 guard let self, !Task.isCancelled, self.generation == gen else { return }
                 onboardingLog.error("account check failed: not accepted")
-                self.step = .failed("GitHub didn’t accept that sign-in. Get a new code to try again.")
+                self.step = .failed(String(localized: "GitHub didn’t accept that sign-in. Get a new code to try again."))
             } catch {
                 guard let self, !Task.isCancelled, self.generation == gen else { return }
                 onboardingLog.error("account check failed: could not reach GitHub")
                 self.unchecked = pair
-                self.step = .accountCheckFailed("We couldn’t check your GitHub account. Check your connection and try again.")
+                self.step = .accountCheckFailed(String(localized: "We couldn’t check your GitHub account. Check your connection and try again."))
             }
         }
     }
@@ -555,7 +555,7 @@ struct DeviceCodeView: View {
                 if seconds > 0 {
                     codeScreen(code: code, status: .waiting(secondsLeft: seconds))
                 } else {
-                    ended("This code expired.", button: "Get a new code")
+                    ended(String(localized: "This code expired."), button: "Get a new code")
                 }
             }
         case .checking:
@@ -563,9 +563,9 @@ struct DeviceCodeView: View {
         case let .signedIn(account):
             codeScreen(code: model.displayedCode, status: .github(account))
         case .expired:
-            ended("This code expired.", button: "Get a new code")
+            ended(String(localized: "This code expired."), button: "Get a new code")
         case .denied:
-            ended("You chose not to allow access.", button: "Try again")
+            ended(String(localized: "You chose not to allow access."), button: "Try again")
         case let .failed(message):
             ended(message, button: "Get a new code")
         case let .accountCheckFailed(message):
@@ -720,7 +720,7 @@ struct DeviceCodeView: View {
         }
     }
 
-    private var githubWaitLabel: String {
+    private var githubWaitLabel: LocalizedStringKey {
         if app.isSelectingRepository { return "Opening your notes…" }
         return app.isAwaitingInitialGitHubGrant ? "Waiting for GitHub…" : "Opening GitHub…"
     }
@@ -795,7 +795,7 @@ struct DeviceCodeView: View {
                     flashCopied()
                     model.copyCode(app)
                 } label: {
-                    Label(copied ? "Copied" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? LocalizedStringKey("Copied") : LocalizedStringKey("Copy code"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderless)
@@ -931,6 +931,15 @@ struct SettingsView: View {
         )
     }
 
+    #if os(macOS)
+    private var hideWhenInactiveBinding: Binding<Bool> {
+        Binding(
+            get: { app.listPreferences.hideWhenInactive },
+            set: { newValue in app.updateListPreferences { $0.hideWhenInactive = newValue } }
+        )
+    }
+    #endif
+
     private var isSignedOut: Bool {
         if case .signedOut = app.snapshot.state { return true }
         return false
@@ -940,7 +949,7 @@ struct SettingsView: View {
         Form {
             if app.sampleMode {
                 Section {
-                    LabeledContent("Notes", value: "Sample notes")
+                    LabeledContent("Notes", value: String(localized: "Sample notes"))
                         .accessibilityIdentifier("settings.sample")
                     Button("Connect GitHub") {
                         Task { await app.leaveSampleNotes() }
@@ -1000,6 +1009,34 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.reSignInError")
                 }
             }
+            #if os(macOS)
+            Section {
+                Toggle("Hide notes when inactive", isOn: hideWhenInactiveBinding)
+                    .accessibilityIdentifier("settings.hideWhenInactive")
+            } header: {
+                Text("Privacy")
+            } footer: {
+                Text("Blurs Brain Notes when you switch to another app (useful for screen sharing).")
+            }
+            #else
+            Section {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    LabeledContent("Language") {
+                        Image(systemName: "arrow.up.forward")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(.primary)
+                .accessibilityIdentifier("settings.language")
+            } footer: {
+                Text("Change Brain Notes between English and Hebrew in iOS Settings.")
+            }
+            #endif
             Section {
                 if let githubApps = URL(string: "https://github.com/settings/applications") {
                     Link("Review or revoke GitHub access", destination: githubApps)
@@ -1025,9 +1062,11 @@ struct SettingsView: View {
                     }
                     .accessibilityIdentifier("settings.wipe")
                 } footer: {
-                    Text(app.snapshot.unsynced > 0
-                         ? "\(app.snapshot.unsynced) notes have changes that aren’t on GitHub yet. Wiping deletes them from this device."
-                         : "Removes your sign-in and local copy from this device. GitHub keeps your notes.")
+                    if app.snapshot.unsynced > 0 {
+                        Text("\(app.snapshot.unsynced) notes have changes that aren’t on GitHub yet. Wiping deletes them from this device.")
+                    } else {
+                        Text("Removes your sign-in and local copy from this device. GitHub keeps your notes.")
+                    }
                 }
             }
         }

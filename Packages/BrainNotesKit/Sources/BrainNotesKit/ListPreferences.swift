@@ -21,19 +21,33 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var titleAscending: Bool
     public var groupByDate: Bool
     public var pinnedCollapsed: Bool
+    /// macOS opt-in privacy blur when switching to another app (OFF by default so notes stay readable side-by-side).
+    public var hideWhenInactive: Bool
 
     public init(
         sortBy: NoteSortField = .defaultEdited,
         newestFirst: Bool = true,
         titleAscending: Bool = true,
         groupByDate: Bool = true,
-        pinnedCollapsed: Bool = false
+        pinnedCollapsed: Bool = false,
+        hideWhenInactive: Bool = false
     ) {
         self.sortBy = sortBy
         self.newestFirst = newestFirst
         self.titleAscending = titleAscending
         self.groupByDate = groupByDate
         self.pinnedCollapsed = pinnedCollapsed
+        self.hideWhenInactive = hideWhenInactive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sortBy = try c.decodeIfPresent(NoteSortField.self, forKey: .sortBy) ?? .defaultEdited
+        newestFirst = try c.decodeIfPresent(Bool.self, forKey: .newestFirst) ?? true
+        titleAscending = try c.decodeIfPresent(Bool.self, forKey: .titleAscending) ?? true
+        groupByDate = try c.decodeIfPresent(Bool.self, forKey: .groupByDate) ?? true
+        pinnedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .pinnedCollapsed) ?? false
+        hideWhenInactive = try c.decodeIfPresent(Bool.self, forKey: .hideWhenInactive) ?? false
     }
 
     /// Sort a slice of notes according to these preferences.

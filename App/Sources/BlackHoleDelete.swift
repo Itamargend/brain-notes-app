@@ -126,11 +126,17 @@ struct BlackHoleUndoBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(label)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
+            Group {
+                if count <= 1 {
+                    Text("Deleted")
+                } else {
+                    Text("Deleted \(count) notes")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
             Spacer(minLength: 8)
-            Button("Undo", action: undo)
+            Button(LocalizedStringKey("delete.banner.undo"), action: undo)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("delete.undo")
             Button {
@@ -149,10 +155,6 @@ struct BlackHoleUndoBanner: View {
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("delete.undo.banner")
-    }
-
-    private var label: String {
-        count <= 1 ? "Deleted" : "Deleted \(count) notes"
     }
 }
 

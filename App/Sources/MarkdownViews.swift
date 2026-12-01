@@ -115,7 +115,7 @@ struct BlockView: View {
         let cols = table.columnCount
         let rows = table.rows.count
         let headers = table.headerTexts.joined(separator: ", ")
-        return "Table, \(cols) columns, \(rows) rows. \(headers)"
+        return String(localized: "Table, \(cols) columns, \(rows) rows. \(headers)")
     }
 
     private func row(indent: Int, marker: some View) -> some View {
@@ -129,7 +129,7 @@ struct BlockView: View {
 
     /// What VoiceOver says for a task in the viewer.
     static func taskLabel(done: Bool, inline: AttributedString) -> String {
-        (done ? "Done: " : "To do: ") + String(inline.characters)
+        (done ? String(localized: "Done: ") : String(localized: "To do: ")) + String(inline.characters)
     }
 
     /// A heading inside a list item or a quote, as in `- [ ] # a`.
@@ -302,6 +302,7 @@ struct MarkdownTextView: UIViewRepresentable {
         view.undoManager?.removeAllActions()
         view.selectedRange = NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0)
         context.coordinator.reloaded(view)
+        context.coordinator.syncBridge(for: view)
         view.setContentOffset(offset, animated: false)
     }
 
@@ -316,6 +317,7 @@ struct MarkdownTextView: UIViewRepresentable {
         /// Text size and Bold Text. The styling sets its fonts itself, so `adjustsFontForContentSizeCategory` alone
         /// can't follow them: bold and heading fonts made from a text style's font lose that style.
         private nonisolated(unsafe) var textSizeObservers: [NSObjectProtocol] = []
+        private nonisolated(unsafe) var undoObservers: [NSObjectProtocol] = []
         private nonisolated(unsafe) var keyboardObserver: NSObjectProtocol?
         private nonisolated(unsafe) var resignActiveObserver: NSObjectProtocol?
 
@@ -332,6 +334,7 @@ struct MarkdownTextView: UIViewRepresentable {
             checkboxSortTask?.cancel()
             if let voiceOverObserver { NotificationCenter.default.removeObserver(voiceOverObserver) }
             for observer in textSizeObservers { NotificationCenter.default.removeObserver(observer) }
+            for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
             if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
             if let resignActiveObserver { NotificationCenter.default.removeObserver(resignActiveObserver) }
         }
@@ -418,8 +421,24 @@ struct MarkdownTextView: UIViewRepresentable {
                     view?.findInteraction?.dismissFindNavigator()
                 }
             }
+            if let manager = view.undoManager {
+                let undoNames: [Notification.Name] = [
+                    .NSUndoManagerDidUndoChange,
+                    .NSUndoManagerDidRedoChange,
+                    .NSUndoManagerDidCloseUndoGroup,
+                    .NSUndoManagerCheckpoint,
+                ]
+                undoObservers = undoNames.map { name in
+                    NotificationCenter.default.addObserver(forName: name, object: manager, queue: .main) { [weak self, weak view] _ in
+                        MainActor.assumeIsolated {
+                            guard let self, let view else { return }
+                            self.syncBridge(for: view)
+                        }
+                    }
+                }
+            }
             // With VoiceOver a checkbox has no glyph to find, so ticking is an action on the line.
-            view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Tick or Untick This Task") { [weak self, weak view] _ in
+            view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: String(localized: "Tick or Untick This Task")) { [weak self, weak view] _ in
                 guard let self, let view else { return false }
                 return MainActor.assumeIsolated { self.toggleTick(paragraphAt: view.selectedRange.location, in: view) }
             }]
@@ -459,12 +478,14 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.undo = { [weak self, weak view] in
                 guard let self, let view else { return }
                 view.undoManager?.undo()
-                self.syncBridge(for: view)
+                self.refresh(view)
+                self.onEdit(view.text)
             }
             bridge.redo = { [weak self, weak view] in
                 guard let self, let view else { return }
                 view.undoManager?.redo()
-                self.syncBridge(for: view)
+                self.refresh(view)
+                self.onEdit(view.text)
             }
             bridge.presentFind = { [weak self, weak view] in
                 guard let view else { return }
@@ -527,6 +548,7 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.isKeyboardActive = view.isFirstResponder || (tables?.hasFocus == true)
             bridge.canUndo = view.undoManager?.canUndo ?? false
             bridge.canRedo = view.undoManager?.canRedo ?? false
+            bridge.onUndoStateChanged?()
         }
 
         func openFormatPopover(from view: UITextView) {
@@ -711,13 +733,13 @@ struct MarkdownTextView: UIViewRepresentable {
             guard let match = MarkdownEdits.activeFormat(in: textView.text, selection: range, fences: preview?.context.fences).link else {
                 return UIMenu(children: suggestedActions)
             }
-            let open = UIAction(title: "Open Link", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
+            let open = UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
                 self?.bridge?.onOpenLinkDestination?(match)
             }
-            let edit = UIAction(title: "Edit Link…", image: UIImage(systemName: "link")) { [weak self] _ in
+            let edit = UIAction(title: String(localized: "Edit Link…"), image: UIImage(systemName: "link")) { [weak self] _ in
                 self?.bridge?.presentLinkEditor(for: match)
             }
-            let remove = UIAction(title: "Remove Link", image: UIImage(systemName: "link.badge.plus"), attributes: .destructive) { [weak self, weak textView] _ in
+            let remove = UIAction(title: String(localized: "Remove Link"), image: UIImage(systemName: "link.badge.plus"), attributes: .destructive) { [weak self, weak textView] _ in
                 guard let self, let textView else { return }
                 self.performRemoveLink(range: match.wholeRange, in: textView)
             }
@@ -937,7 +959,7 @@ final class EditorTextView: UITextView {
             guard UIAccessibility.isVoiceOverRunning, let ranges = coordinator?.tables?.tableRanges, !ranges.isEmpty else { return super.accessibilityValue }
             var text = (self.text ?? "") as NSString
             for range in ranges.reversed() where NSMaxRange(range) <= text.length {
-                text = text.replacingCharacters(in: range, with: "Table.\n") as NSString
+                text = text.replacingCharacters(in: range, with: String(localized: "Table.\n")) as NSString
             }
             return text as String
         }
@@ -1085,9 +1107,10 @@ struct MarkdownTextView: NSViewRepresentable {
         let selection = view.selectedRange()
         view.string = text
         // The undo steps were for the old text. Replayed on this one, they would write wrong bytes.
-        view.undoManager?.removeAllActions()
+        context.coordinator.undoManager.removeAllActions()
         view.setSelectedRange(NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0))
         context.coordinator.reloaded(view)
+        context.coordinator.syncBridge(for: view)
     }
 
     @MainActor
@@ -1095,9 +1118,12 @@ struct MarkdownTextView: NSViewRepresentable {
         var onEdit: (String) -> Void
         weak var bridge: EditorBridge?
         var revision = 0
+        /// Dedicated per-note undo stack so switching notes never leaks or corrupts undo history across notes.
+        let undoManager = UndoManager()
         private(set) var preview: LivePreview?
         private(set) var tables: TableOverlay?
         private var voiceOverObservation: NSKeyValueObservation?
+        private nonisolated(unsafe) var undoObservers: [NSObjectProtocol] = []
         private var isApplying = false
         private var checkboxSortTask: Task<Void, Never>?
 
@@ -1106,8 +1132,14 @@ struct MarkdownTextView: NSViewRepresentable {
             self.bridge = bridge
         }
 
-        deinit {
+        isolated deinit {
             checkboxSortTask?.cancel()
+            undoManager.removeAllActions()
+            for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            undoManager
         }
 
         func reloaded(_ view: NSTextView) {
@@ -1150,10 +1182,24 @@ struct MarkdownTextView: NSViewRepresentable {
                 DispatchQueue.main.async { preview?.setHidesMarks(!enabled) }
             }
             // With VoiceOver a checkbox has no glyph to find, so ticking is an action on the line.
-            view.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Tick or Untick This Task") { [weak self, weak view] in
+            view.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: "Tick or Untick This Task")) { [weak self, weak view] in
                 guard let self, let view else { return false }
                 return MainActor.assumeIsolated { self.toggleTick(paragraphAt: view.selectedRange().location, in: view) }
             }])
+            let undoNames: [Notification.Name] = [
+                .NSUndoManagerDidUndoChange,
+                .NSUndoManagerDidRedoChange,
+                .NSUndoManagerDidCloseUndoGroup,
+                .NSUndoManagerCheckpoint,
+            ]
+            undoObservers = undoNames.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: undoManager, queue: .main) { [weak self, weak view] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let view else { return }
+                        self.syncBridge(for: view)
+                    }
+                }
+            }
             bindBridge(to: view)
             syncBridge(for: view)
         }
@@ -1181,13 +1227,21 @@ struct MarkdownTextView: NSViewRepresentable {
             }
             bridge.undo = { [weak self, weak view] in
                 guard let self, let view else { return }
-                view.undoManager?.undo()
-                self.syncBridge(for: view)
+                if view.window?.firstResponder !== view, self.tables?.hasFocus != true {
+                    view.window?.makeFirstResponder(view)
+                }
+                view.breakUndoCoalescing()
+                self.undoManager.undo()
+                self.textChanged(in: view)
             }
             bridge.redo = { [weak self, weak view] in
                 guard let self, let view else { return }
-                view.undoManager?.redo()
-                self.syncBridge(for: view)
+                if view.window?.firstResponder !== view, self.tables?.hasFocus != true {
+                    view.window?.makeFirstResponder(view)
+                }
+                view.breakUndoCoalescing()
+                self.undoManager.redo()
+                self.textChanged(in: view)
             }
             bridge.presentFind = { [weak view] in
                 guard let view else { return }
@@ -1226,8 +1280,9 @@ struct MarkdownTextView: NSViewRepresentable {
                     bridge.selectedText = ""
                 }
             }
-            bridge.canUndo = view.undoManager?.canUndo ?? false
-            bridge.canRedo = view.undoManager?.canRedo ?? false
+            bridge.canUndo = undoManager.canUndo
+            bridge.canRedo = undoManager.canRedo
+            bridge.onUndoStateChanged?()
         }
 
         func performHighlight(color: HighlightColor, switchColorOnly: Bool, in view: NSTextView) {
@@ -1586,11 +1641,11 @@ final class EditorTextView: NSTextView {
             return base
         }
         contextMenuLinkMatch = match
-        let openItem = NSMenuItem(title: "Open Link", action: #selector(openContextLink), keyEquivalent: "")
+        let openItem = NSMenuItem(title: String(localized: "Open Link"), action: #selector(openContextLink), keyEquivalent: "")
         openItem.target = self
-        let editItem = NSMenuItem(title: "Edit Link…", action: #selector(editContextLink), keyEquivalent: "")
+        let editItem = NSMenuItem(title: String(localized: "Edit Link…"), action: #selector(editContextLink), keyEquivalent: "")
         editItem.target = self
-        let removeItem = NSMenuItem(title: "Remove Link", action: #selector(removeContextLink), keyEquivalent: "")
+        let removeItem = NSMenuItem(title: String(localized: "Remove Link"), action: #selector(removeContextLink), keyEquivalent: "")
         removeItem.target = self
         base.insertItem(NSMenuItem.separator(), at: 0)
         base.insertItem(removeItem, at: 0)

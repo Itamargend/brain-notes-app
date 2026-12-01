@@ -228,7 +228,7 @@ private struct NotepadMark: View {
 
 private struct FeatureRow: View {
     let symbol: String
-    let title: String
+    let title: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: 12) {
@@ -489,7 +489,7 @@ struct ChooseNotesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("onboarding.installHint")
                 if isTruncated {
-                    Text(DiscoveryResult.truncatedMessage)
+                    Text(DiscoveryResult.localizedTruncatedMessage)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -536,7 +536,7 @@ struct ChooseNotesView: View {
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("onboarding.installHint")
                 if isTruncated {
-                    Text(DiscoveryResult.truncatedMessage)
+                    Text(DiscoveryResult.localizedTruncatedMessage)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -593,7 +593,7 @@ struct ChooseNotesView: View {
         macSheetShell(showsRefresh: true) {
             VStack(alignment: .leading, spacing: 18) {
                 if result.isTruncated {
-                    Text(DiscoveryResult.truncatedMessage)
+                    Text(DiscoveryResult.localizedTruncatedMessage)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(12)
@@ -606,7 +606,7 @@ struct ChooseNotesView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(result.privateRepositories.isEmpty ? "Repositories" : "Private Notes")
+                    Text(result.privateRepositories.isEmpty ? LocalizedStringKey("Repositories") : LocalizedStringKey("Private Notes"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -761,7 +761,7 @@ struct ChooseNotesView: View {
                 if app.isPollingInstallations || app.isSelectingRepository {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(app.isSelectingRepository ? "Connecting notes…" : "Waiting for GitHub…")
+                        Text(app.isSelectingRepository ? LocalizedStringKey("Connecting notes…") : LocalizedStringKey("Waiting for GitHub…"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -821,7 +821,7 @@ struct ChooseNotesView: View {
 
         if result.isTruncated {
             Section {
-                Text(DiscoveryResult.truncatedMessage)
+                Text(DiscoveryResult.localizedTruncatedMessage)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("onboarding.truncatedNotice")
@@ -858,7 +858,7 @@ struct ChooseNotesView: View {
                 .accessibilityIdentifier("onboarding.public.\(repo.slug)")
             }
         } header: {
-            Text(result.privateRepositories.isEmpty ? "Repositories" : "Private Notes")
+            Text(result.privateRepositories.isEmpty ? LocalizedStringKey("Repositories") : LocalizedStringKey("Private Notes"))
         } footer: {
             Text(pickerFooter(for: result))
                 .accessibilityIdentifier("onboarding.installHint")
@@ -889,7 +889,7 @@ struct ChooseNotesView: View {
             if app.isPollingInstallations || app.isSelectingRepository {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(app.isSelectingRepository ? "Connecting notes…" : "Waiting for GitHub…")
+                    Text(app.isSelectingRepository ? LocalizedStringKey("Connecting notes…") : LocalizedStringKey("Waiting for GitHub…"))
                         .foregroundStyle(.secondary)
                 }
                 .font(.footnote)
@@ -901,15 +901,15 @@ struct ChooseNotesView: View {
 
     private func pickerFooter(for result: DiscoveryResult) -> String {
         if result.privateRepositories.isEmpty {
-            return "None of your selected repositories on GitHub are private. Brain Notes only opens private ones."
+            return String(localized: "None of your selected repositories on GitHub are private. Brain Notes only opens private ones.")
         }
         if result.hasAllRepositoriesGrant {
-            return "GitHub granted access to all repositories. Pick the private notes for this device, or limit access on GitHub to only select repositories."
+            return String(localized: "GitHub granted access to all repositories. Pick the private notes for this device, or limit access on GitHub to only select repositories.")
         }
         if isSwitchingExistingSession {
-            return "Pick a repository to switch immediately. Need another repository? Add it under GitHub Access below."
+            return String(localized: "Pick a repository to switch immediately. Need another repository? Add it under GitHub Access below.")
         }
-        return "Choose a private repository to sync with this device."
+        return String(localized: "Choose a private repository to sync with this device.")
     }
 }
 
@@ -959,7 +959,7 @@ private struct ChooseNotesRepoButton: View {
 
 private struct ChooseNotesActionRow: View {
     @Environment(\.colorScheme) private var scheme
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
     let trailingSymbol: String
     let action: () -> Void
@@ -1020,7 +1020,8 @@ private struct ChooseNotesRepoRow: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(repo.isPrivate ? .primary : .secondary)
                         .lineLimit(1)
-                    Text("\(repo.owner) · \(repo.isPrivate ? "Private" : "Public")")
+                    let visibility = repo.isPrivate ? String(localized: "Private") : String(localized: "Public")
+                    Text("\(repo.owner) · \(visibility)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1041,14 +1042,14 @@ private struct ChooseNotesRepoRow: View {
                             .foregroundStyle(Color("AccentColor"))
                     }
                 } else if repo.isPrivate {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isHovered ? .secondary : .tertiary)
                         .accessibilityHidden(true)
                 }
             }
             if !repo.isPrivate {
-                Text(RepoTarget.publicRepoMessage)
+                Text(RepoTarget.localizedPublicRepoMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -42,13 +42,13 @@ struct AttentionListView: View {
 
 extension AttentionItem {
     var displayTitle: String {
-        if path.isEmpty { return "Main was rewritten" }
+        if path.isEmpty { return String(localized: "Main was rewritten") }
         return NoteText.fileStem(path)
     }
 
     var bannerTextOrGlobal: String {
         if reason == "history-rewritten" {
-            return "The history on GitHub changed. Sync stopped, and your notes are untouched."
+            return String(localized: "The history on GitHub changed. Sync stopped, and your notes are untouched.")
         }
         return bannerText
     }
@@ -159,7 +159,7 @@ struct AttentionDetailView: View {
         .disabled(working)
     }
 
-    private func choice(_ title: String, _ choice: AttentionChoice, id: String, prominent: Bool = false) -> some View {
+    private func choice(_ title: LocalizedStringKey, _ choice: AttentionChoice, id: String, prominent: Bool = false) -> some View {
         Button {
             guard let item else { return }
             working = true
@@ -196,10 +196,10 @@ private struct ProminentIf: ViewModifier {
 
 /// One side of a comparison. Lines the other side doesn't have are tinted.
 private struct VersionColumn: View {
-    let title: String
+    let title: LocalizedStringKey
     let text: String?
     let others: Set<PathKey>
-    let emptyText: String
+    let emptyText: LocalizedStringKey
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {

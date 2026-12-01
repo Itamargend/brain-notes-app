@@ -458,13 +458,33 @@ public final class NoteStore: @unchecked Sendable {
             throw FolderProblem.notAllowed
         }
         let empty = files.emptyFolders()
-        let (allFilePaths, activeRows, nonSyncable) = try journal.queue.read { db -> ([String], [FileRow], [String]) in
-            (try String.fetchAll(db, sql: "SELECT path FROM files"),
-             try Journal.activeFileRows(db),
-             try Journal.nonSyncableFolders(db))
+        let (allFilePaths, activeRows, nonSyncable, outboxMoves) = try journal.queue.read { db -> ([String], [FileRow], [String], [(path: String, movedFrom: String)]) in
+            let moves = try Row.fetchAll(
+                db,
+                sql: "SELECT path, moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL",
+                arguments: [OpKind.move.rawValue]
+            ).compactMap { row -> (String, String)? in
+                guard let path: String = row["path"], let movedFrom: String = row["moved_from"] else { return nil }
+                return (path, movedFrom)
+            }
+            return (
+                try String.fetchAll(db, sql: "SELECT path FROM files"),
+                try Journal.activeFileRows(db),
+                try Journal.nonSyncableFolders(db),
+                moves
+            )
         }
         try checkFolderCanRelocate(cleanFolder, activeRows: activeRows, nonSyncableFolders: nonSyncable)
-        let tree = PathIndex(allFilePaths + empty.map { $0 + "/x.md" })
+        // Allow renaming a folder back to its own pending-move origin (e.g. Undo) without
+        // ever relaxing protection against unrelated pending-delete tombstones in the target.
+        let foldedSourcePrefix = foldKey(cleanFolder) + "/"
+        let ownMovedOrigins = Set(
+            outboxMoves
+                .filter { MovePaths.hasPrefix(foldKey($0.path), foldedSourcePrefix) }
+                .map { PathKey(foldKey($0.movedFrom)) }
+        )
+        let blockingFilePaths = allFilePaths.filter { !ownMovedOrigins.contains(PathKey(foldKey($0))) }
+        let tree = PathIndex(blockingFilePaths + empty.map { $0 + "/x.md" })
         let wanted = String(decoding: tree.respell(nfc(rawTarget) + "/x.md").utf8.dropLast(5), as: UTF8.self)
         if tree.takenByAny(wanted) || files.exists(wanted) {
             throw FolderProblem.alreadyExists

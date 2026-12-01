@@ -70,7 +70,7 @@ struct BrainNotesApp: App {
             content
         }
         .defaultSize(width: LaunchOptions.current.phoneLayout ? 393 : 1120, height: LaunchOptions.current.phoneLayout ? 852 : 720)
-        .commands { FormatCommands() }
+        .commands { FormatCommands(app: app) }
         .restorationBehavior(LaunchOptions.current.demo ? .disabled : .automatic)
         .defaultLaunchBehavior(.presented)
     }
@@ -118,20 +118,28 @@ struct BrainNotesApp: App {
             isMac: true,
             phase: scenePhase,
             macSettledUnfocused: macFocus.settledUnfocused,
-            showsNoteContent: app.showsNoteContentForPrivacyCover
+            showsNoteContent: app.showsNoteContentForPrivacyCover,
+            hideWhenInactive: app.listPreferences.hideWhenInactive
         )
         #endif
     }
 }
 
-/// When the privacy cover hides the window (B7-3).
-/// - iPhone/iPad: whenever the scene is not `.active`, as before.
-/// - Mac: in the background as before, and also when the window has been unfocused (scene `.inactive`, app not active,
-///   or no key window) for `MacWindowFocus.settleDelay` — but then only over note content. The sign-in code screen,
-///   onboarding and an open GitHub sheet stay readable: the user reads the code there while typing it into GitHub.
+/// When the privacy cover hides the window.
+/// - iPhone/iPad: whenever the scene is not `.active` (protects the App Switcher snapshot).
+/// - Mac: readable side-by-side by default (`hideWhenInactive == false`). When the user opts in via Settings
+///   ("Hide notes when inactive"), blurs when in the background or unfocused over note content (leaving
+///   sign-in, onboarding, and GitHub sheets readable).
 enum PrivacyCoverPolicy {
-    static func covers(isMac: Bool, phase: ScenePhase, macSettledUnfocused: Bool, showsNoteContent: Bool) -> Bool {
+    static func covers(
+        isMac: Bool,
+        phase: ScenePhase,
+        macSettledUnfocused: Bool,
+        showsNoteContent: Bool,
+        hideWhenInactive: Bool = false
+    ) -> Bool {
         guard isMac else { return phase != .active }
+        guard hideWhenInactive else { return false }
         if phase == .background { return true }
         return macSettledUnfocused && showsNoteContent
     }

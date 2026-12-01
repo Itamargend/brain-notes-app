@@ -20,7 +20,7 @@ struct NotePeekPreview: View {
                     .font(.caption)
                     .foregroundStyle(.tint)
             }
-            Text(note.snippet.isEmpty ? "No additional text" : note.snippet)
+            Text(note.snippet.isEmpty ? String(localized: "No additional text") : note.snippet)
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .lineLimit(14)
@@ -64,7 +64,7 @@ struct FolderPeekPreview: View {
                 Spacer(minLength: 0)
             }
             if notes.isEmpty {
-                Text(node.totalCount == 0 ? "Empty folder" : "\(node.totalCount) notes")
+                Text(node.totalCount == 0 ? String(localized: "Empty folder") : countLabel)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
@@ -74,7 +74,7 @@ struct FolderPeekPreview: View {
                             Text(note.title)
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(note.snippet.isEmpty ? "No additional text" : note.snippet)
+                            Text(note.snippet.isEmpty ? String(localized: "No additional text") : note.snippet)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
@@ -97,7 +97,6 @@ struct FolderPeekPreview: View {
     }
 
     private var countLabel: String {
-        let n = node.totalCount
-        return n == 1 ? "1 note" : "\(n) notes"
+        String(localized: "\(node.totalCount) notes")
     }
 }

@@ -290,7 +290,7 @@ struct NoteScreen: View {
                 #endif
             }
         }
-        .navigationTitle(model.path == nil ? "New note" : "")
+        .navigationTitle(model.path == nil ? String(localized: "New note") : "")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $bridge.showFormatPopover) {
@@ -360,6 +360,10 @@ struct NoteScreen: View {
             bridge.onEditorFocused = {
                 app.activePane = .editor
             }
+            bridge.onUndoStateChanged = {
+                app.syncActiveEditorUndoState(from: bridge)
+            }
+            app.registerActiveEditorBridge(bridge)
             await model.load(app)
         }
         .onAppear {
@@ -369,6 +373,10 @@ struct NoteScreen: View {
             bridge.onEditorFocused = {
                 app.activePane = .editor
             }
+            bridge.onUndoStateChanged = {
+                app.syncActiveEditorUndoState(from: bridge)
+            }
+            app.registerActiveEditorBridge(bridge)
             app.editorAppeared(model)
         }
         .onChange(of: app.changeTick) { _, _ in
@@ -380,6 +388,7 @@ struct NoteScreen: View {
             }
         }
         .onDisappear {
+            app.unregisterActiveEditorBridge(bridge)
             app.editorDisappeared(model)
             Task { await model.finish(app) }
         }
@@ -439,7 +448,7 @@ struct NoteScreen: View {
         } label: {
             Text(
                 showingCreatedTimestamp
-                    ? AppleNotesDateFormat.editorHeaderString(for: createdDate, prefix: "Created")
+                    ? AppleNotesDateFormat.editorHeaderString(for: createdDate, isCreated: true)
                     : AppleNotesDateFormat.editorHeaderString(for: editedDate)
             )
             .font(.caption)
@@ -484,35 +493,49 @@ struct NoteScreen: View {
         #if os(macOS)
         if model.loaded, !model.missing {
             ToolbarItemGroup(placement: .automatic) {
+                Button {
+                    bridge.undo?()
+                } label: {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(!bridge.canUndo)
+                .help("Undo (⌘Z)")
+                .accessibilityIdentifier("note.undo")
+
+                Button {
+                    bridge.redo?()
+                } label: {
+                    Label("Redo", systemImage: "arrow.uturn.forward")
+                }
+                .disabled(!bridge.canRedo)
+                .help("Redo (⇧⌘Z)")
+                .accessibilityIdentifier("note.redo")
+            }
+            ToolbarSpacer(.fixed)
+            ToolbarItemGroup(placement: .automatic) {
                 EditorToolbarButtons(bridge: bridge, perform: applyFormat)
             }
             ToolbarSpacer(.fixed)
         }
         #endif
         #if os(iOS)
-        if model.loaded, !model.missing, bridge.isKeyboardActive || bridge.showFormatPopover {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        bridge.undo?()
-                    } label: {
-                        Label("Undo", systemImage: "arrow.uturn.backward")
-                    }
-                    .disabled(!bridge.canUndo)
-
-                    Button {
-                        bridge.redo?()
-                    } label: {
-                        Label("Redo", systemImage: "arrow.uturn.forward")
-                    }
-                    .disabled(!bridge.canRedo)
+        if model.loaded, !model.missing, bridge.isKeyboardActive || bridge.showFormatPopover || bridge.canUndo || bridge.canRedo {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    bridge.undo?()
                 } label: {
                     Label("Undo", systemImage: "arrow.uturn.backward")
-                } primaryAction: {
-                    bridge.undo?()
                 }
-                .disabled(!bridge.canUndo && !bridge.canRedo)
+                .disabled(!bridge.canUndo)
                 .accessibilityIdentifier("note.undo")
+
+                Button {
+                    bridge.redo?()
+                } label: {
+                    Label("Redo", systemImage: "arrow.uturn.forward")
+                }
+                .disabled(!bridge.canRedo)
+                .accessibilityIdentifier("note.redo")
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
@@ -532,9 +555,15 @@ struct NoteScreen: View {
                 Menu {
                     if model.path != nil || !NoteEditorModel.hasNoMeaningfulContent(model.body) {
                         Button {
-                            Task { await model.togglePinned(app: app) }
+                            Task {
+                                if let path = model.path {
+                                    await app.togglePin(path: path)
+                                } else {
+                                    await model.togglePinned(app: app)
+                                }
+                            }
                         } label: {
-                            Label(model.isPinned ? "Unpin Note" : "Pin Note", systemImage: model.isPinned ? "pin.slash" : "pin")
+                            Label(model.isPinned ? LocalizedStringKey("Unpin Note") : LocalizedStringKey("Pin Note"), systemImage: model.isPinned ? "pin.slash" : "pin")
                         }
                         .accessibilityIdentifier("note.pin")
                     }
@@ -729,23 +758,23 @@ extension AttentionItem {
     var bannerText: String {
         switch reason {
         case "conflict-copy":
-            if detail == "deleted-remotely" { return "Deleted elsewhere. Your text was saved in Inbox." }
-            return "Merged. Your version of a section was saved as a copy in Inbox."
+            if detail == "deleted-remotely" { return String(localized: "Deleted elsewhere. Your text was saved in Inbox.") }
+            return String(localized: "Merged. Your version of a section was saved as a copy in Inbox.")
         case "delete-skipped":
-            return "Not deleted: this note changed on GitHub."
+            return String(localized: "Not deleted: this note changed on GitHub.")
         case "case-clash":
-            return "Another note has almost the same name, and this device can't hold both side by side."
+            return String(localized: "Another note has almost the same name, and this device can't hold both side by side.")
         case "unstorable":
-            return "This note's name is too long for this device. It stays on GitHub."
+            return String(localized: "This note's name is too long for this device. It stays on GitHub.")
         case "too-large":
-            return "This note is over 1 MiB, too large to open here. It stays on GitHub."
+            return String(localized: "This note is over 1 MiB, too large to open here. It stays on GitHub.")
         case "rejected", "push-failed":
-            return "This note hasn't reached GitHub yet."
+            return String(localized: "This note hasn't reached GitHub yet.")
         default:
-            if reason.hasPrefix("blocked:secret") { return "Not synced: this note contains what looks like a secret." }
-            if reason.hasPrefix("blocked:too-large") { return "Not synced: this note is over 1 MiB." }
-            if reason.hasPrefix("blocked:") { return "Not synced: this name or folder can't go to GitHub." }
-            return "This note needs a look."
+            if reason.hasPrefix("blocked:secret") { return String(localized: "Not synced: this note contains what looks like a secret.") }
+            if reason.hasPrefix("blocked:too-large") { return String(localized: "Not synced: this note is over 1 MiB.") }
+            if reason.hasPrefix("blocked:") { return String(localized: "Not synced: this name or folder can't go to GitHub.") }
+            return String(localized: "This note needs a look.")
         }
     }
 }
@@ -777,8 +806,8 @@ struct MoveNoteSheet: View {
 
     private var destinations: [FolderOption] {
         var out: [FolderOption] = [
-            FolderOption(title: "Notes", path: "", systemImage: "note.text", depth: 0),
-            FolderOption(title: "Inbox", path: PathPolicy.inboxFolder, systemImage: "tray", depth: 0),
+            FolderOption(title: String(localized: "Notes"), path: "", systemImage: "note.text", depth: 0),
+            FolderOption(title: String(localized: "Inbox"), path: PathPolicy.inboxFolder, systemImage: "tray", depth: 0),
         ]
         func appendNodes(_ nodes: [FolderNode], depth: Int) {
             for node in nodes {
@@ -834,7 +863,7 @@ struct MoveNoteSheet: View {
             #else
             .frame(minWidth: 340, minHeight: 320)
             #endif
-            .navigationTitle(noteCount > 1 ? "Move \(noteCount) Notes" : "Move Note")
+            .navigationTitle(noteCount > 1 ? String(localized: "Move \(noteCount) Notes") : String(localized: "Move Note"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

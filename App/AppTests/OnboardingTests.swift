@@ -3340,19 +3340,29 @@ final class PrivacyCoverTests: XCTestCase {
         }
     }
 
-    func testTheMacCoversNoteContentWhenTheWindowIsNotFocused() {
-        // Background: covered, as before.
-        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .background, macSettledUnfocused: false, showsNoteContent: true))
-        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .background, macSettledUnfocused: true, showsNoteContent: false))
+    func testTheMacStaysReadableWhenInactiveByDefault() {
+        for unfocused in [true, false] {
+            for showsNotes in [true, false] {
+                XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: unfocused, showsNoteContent: showsNotes))
+                XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: unfocused, showsNoteContent: showsNotes))
+                XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .background, macSettledUnfocused: unfocused, showsNoteContent: showsNotes))
+            }
+        }
+    }
+
+    func testTheMacCoversNoteContentWhenOptInHideWhenInactiveIsEnabled() {
+        // Background: covered when opt-in toggle is on.
+        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .background, macSettledUnfocused: false, showsNoteContent: true, hideWhenInactive: true))
+        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .background, macSettledUnfocused: true, showsNoteContent: false, hideWhenInactive: true))
         // Unfocused (inactive scene, another app in front, no key window) for the settle delay: note content is covered.
-        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: true, showsNoteContent: true))
-        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: true, showsNoteContent: true))
+        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: true, showsNoteContent: true, hideWhenInactive: true))
+        XCTAssertTrue(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: true, showsNoteContent: true, hideWhenInactive: true))
         // The code / waiting screen, onboarding and an open GitHub sheet are never covered while merely unfocused.
-        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: true, showsNoteContent: false))
-        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: true, showsNoteContent: false))
+        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: true, showsNoteContent: false, hideWhenInactive: true))
+        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: true, showsNoteContent: false, hideWhenInactive: true))
         // Focused, or a brief hop that has not settled: no cover, so menus and dialogs never flash it.
-        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: false, showsNoteContent: true))
-        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: false, showsNoteContent: true))
+        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .active, macSettledUnfocused: false, showsNoteContent: true, hideWhenInactive: true))
+        XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: true, phase: .inactive, macSettledUnfocused: false, showsNoteContent: true, hideWhenInactive: true))
     }
 
     #if os(macOS)
@@ -3399,6 +3409,7 @@ final class PrivacyCoverTests: XCTestCase {
         XCTAssertTrue(source.contains("PrivacyCoverPolicy.covers(isMac: false, phase: scenePhase"), "iOS keeps != .active")
         XCTAssertTrue(source.contains("macSettledUnfocused: macFocus.settledUnfocused"), "Mac covers on lost focus")
         XCTAssertTrue(source.contains("showsNoteContent: app.showsNoteContentForPrivacyCover"), "only note content")
+        XCTAssertTrue(source.contains("hideWhenInactive: app.listPreferences.hideWhenInactive"), "opt-in privacy toggle wired")
         XCTAssertTrue(source.contains("macFocus.scenePhaseChanged(phase)"), "an inactive scene counts as unfocused")
         XCTAssertTrue(source.contains(".overlay { if shouldBlur { PrivacyCover() } }"))
         XCTAssertFalse(source.contains("        scenePhase == .background\n        #endif"), "no longer background-only on a Mac")

@@ -124,14 +124,14 @@ enum TableCommand: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .addRowAbove: "Add Row Above"
-        case .addRowBelow: "Add Row Below"
-        case .addColumnBefore: "Add Column Before"
-        case .addColumnAfter: "Add Column After"
-        case .deleteRow: "Delete Row"
-        case .deleteColumn: "Delete Column"
-        case .deleteTable: "Delete Table"
-        case .addLineAbove: "Add Line Above Table"
+        case .addRowAbove: String(localized: "Add Row Above")
+        case .addRowBelow: String(localized: "Add Row Below")
+        case .addColumnBefore: String(localized: "Add Column Before")
+        case .addColumnAfter: String(localized: "Add Column After")
+        case .deleteRow: String(localized: "Delete Row")
+        case .deleteColumn: String(localized: "Delete Column")
+        case .deleteTable: String(localized: "Delete Table")
+        case .addLineAbove: String(localized: "Add Line Above Table")
         }
     }
 
@@ -139,8 +139,8 @@ enum TableCommand: String, CaseIterable {
         switch self {
         case .addRowAbove: "arrow.up.to.line"
         case .addRowBelow: "arrow.down.to.line"
-        case .addColumnBefore: "arrow.left.to.line"
-        case .addColumnAfter: "arrow.right.to.line"
+        case .addColumnBefore: "arrow.backward.to.line"
+        case .addColumnAfter: "arrow.forward.to.line"
         case .deleteRow: "minus.rectangle"
         case .deleteColumn: "minus.rectangle.portrait"
         case .deleteTable: "trash"
@@ -205,14 +205,16 @@ struct TableGridState: Equatable {
     }
 
     /// What VoiceOver says for the whole grid.
-    var label: String { "Table, \(table.gridColumnCount) columns, \(table.gridRowCount) rows" }
+    var label: String { String(localized: "Table, \(table.gridColumnCount) columns, \(table.gridRowCount) rows") }
 
     /// What VoiceOver says for a cell: where it is. Its text is its value.
     func label(of cell: GridCell) -> String {
-        let column = "column \(cell.column + 1)"
-        if cell.row == 0 { return "Header, \(column)" }
+        let columnNumber = cell.column + 1
+        if cell.row == 0 { return String(localized: "Header, column \(columnNumber)") }
         let header = table.gridText(row: 0, column: cell.column)
-        return header.isEmpty ? "Row \(cell.row), \(column)" : "Row \(cell.row), \(column), \(header)"
+        return header.isEmpty
+            ? String(localized: "Row \(cell.row), column \(columnNumber)")
+            : String(localized: "Row \(cell.row), column \(columnNumber), \(header)")
     }
 
     static func identifier(of cell: GridCell) -> String { "editor.table.cell.\(cell.row).\(cell.column)" }
@@ -942,7 +944,7 @@ final class TableOverlay: NSObject {
                 MainActor.assumeIsolated { self?.swap(step, undoing: undoing) }
             }
         }
-        manager.setActionName("Table Edit")
+        manager.setActionName(String(localized: "Table Edit"))
     }
 
     /// An undo or a redo. If the text isn't what the step left, as it must be, nothing is written over it.

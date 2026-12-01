@@ -29,103 +29,103 @@ struct StatusBadge: Equatable {
     /// One note, on its own screen.
     static func note(status: NoteSyncStatus, offline: Bool, saveFailed: Bool, isNew: Bool) -> StatusBadge {
         if saveFailed {
-            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: "Couldn't save",
-                               detail: "Couldn't save on this device. Keep this screen open and free up some space.")
+            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: String(localized: "Couldn't save"),
+                               detail: String(localized: "Couldn't save on this device. Keep this screen open and free up some space."))
         }
         if isNew {
-            return StatusBadge(symbol: "circle.dashed", tone: .waiting, title: "Not saved yet",
-                               detail: "A new note starts existing with its first text.")
+            return StatusBadge(symbol: "circle.dashed", tone: .waiting, title: String(localized: "Not saved yet"),
+                               detail: String(localized: "A new note starts existing with its first text."))
         }
         switch status {
         case .needsAttention:
             return StatusBadge(symbol: "exclamationmark.circle.fill", tone: .problem, title: status.label,
-                               detail: "This note hasn't reached GitHub as it is. See Needs attention.")
+                               detail: String(localized: "This note hasn't reached GitHub as it is. See Needs attention."))
         case .savedOnDevice:
             if offline {
-                return StatusBadge(symbol: "wifi.slash", tone: .waiting, title: "Offline",
-                                   detail: "Saved on this device. It goes to GitHub when you're back online.")
+                return StatusBadge(symbol: "wifi.slash", tone: .waiting, title: String(localized: "Offline"),
+                                   detail: String(localized: "Saved on this device. It goes to GitHub when you're back online."))
             }
             return StatusBadge(symbol: "arrow.up.circle", tone: .waiting, title: status.label,
-                               detail: "Saved on this device, and waiting to go to GitHub.")
+                               detail: String(localized: "Saved on this device, and waiting to go to GitHub."))
         case .syncing:
             return StatusBadge(symbol: "arrow.triangle.2.circlepath", tone: .moving, title: status.label,
-                               detail: "On its way to GitHub.", isBusy: true)
+                               detail: String(localized: "On its way to GitHub."), isBusy: true)
         case .synced:
             if offline {
-                return StatusBadge(symbol: "wifi.slash", tone: .quiet, title: "Offline",
-                                   detail: "Nothing to send. Changes on GitHub come down when you're back online.")
+                return StatusBadge(symbol: "wifi.slash", tone: .quiet, title: String(localized: "Offline"),
+                                   detail: String(localized: "Nothing to send. Changes on GitHub come down when you're back online."))
             }
             return StatusBadge(symbol: "checkmark.circle", tone: .good, title: status.label,
-                               detail: "The same here and on GitHub.")
+                               detail: String(localized: "The same here and on GitHub."))
         }
     }
 
     /// The whole device, on the home screen.
     static func sync(_ snapshot: SyncSnapshot, now: Date) -> StatusBadge {
-        let suffix = snapshot.unsynced > 0 ? " · \(snapshot.unsynced) unsynced" : ""
+        let suffix = snapshot.unsynced > 0 ? String(localized: " · \(snapshot.unsynced) unsynced") : ""
         func working(_ title: String) -> StatusBadge {
-            StatusBadge(symbol: "arrow.triangle.2.circlepath", tone: .moving, title: title, detail: "Comparing this device with GitHub.", isBusy: true)
+            StatusBadge(symbol: "arrow.triangle.2.circlepath", tone: .moving, title: title, detail: String(localized: "Comparing this device with GitHub."), isBusy: true)
         }
         switch snapshot.state {
         case .idle:
             if snapshot.unsyncedTooLong(now: now) {
-                return StatusBadge(symbol: "exclamationmark.circle.fill", tone: .problem, title: "Unsynced for over a day",
-                                   detail: "Some notes have been waiting to go to GitHub for more than a day.")
+                return StatusBadge(symbol: "exclamationmark.circle.fill", tone: .problem, title: String(localized: "Unsynced for over a day"),
+                                   detail: String(localized: "Some notes have been waiting to go to GitHub for more than a day."))
             }
             if snapshot.unsynced > 0 {
-                return StatusBadge(symbol: "arrow.up.circle", tone: .waiting, title: "\(snapshot.unsynced) unsynced",
-                                   detail: "Saved on this device, and waiting to go to GitHub.")
+                return StatusBadge(symbol: "arrow.up.circle", tone: .waiting, title: String(localized: "\(snapshot.unsynced) unsynced"),
+                                   detail: String(localized: "Saved on this device, and waiting to go to GitHub."))
             }
-            return StatusBadge(symbol: "checkmark.circle", tone: .good, title: "Synced", detail: "Everything here is on GitHub too.")
-        case .checking: return working("Checking")
-        case .pulling: return working("Getting changes")
-        case .merging: return working("Merging")
-        case .applying: return working("Updating")
-        case .pushing: return working("Sending")
-        case .verifying: return working("Verifying")
+            return StatusBadge(symbol: "checkmark.circle", tone: .good, title: String(localized: "Synced"), detail: String(localized: "Everything here is on GitHub too."))
+        case .checking: return working(String(localized: "Checking"))
+        case .pulling: return working(String(localized: "Getting changes"))
+        case .merging: return working(String(localized: "Merging"))
+        case .applying: return working(String(localized: "Updating"))
+        case .pushing: return working(String(localized: "Sending"))
+        case .verifying: return working(String(localized: "Verifying"))
         case let .firstSync(phase):
             switch phase {
-            case .downloading: return working("Downloading notes")
-            case let .verifying(done, total): return working("Checking \(done) of \(total)")
-            case let .indexing(done, total): return working("Indexing \(done) of \(total)")
+            case .downloading: return working(String(localized: "Downloading notes"))
+            case let .verifying(done, total): return working(String(localized: "Checking \(done) of \(total)"))
+            case let .indexing(done, total): return working(String(localized: "Indexing \(done) of \(total)"))
             }
         case let .needsAttention(n):
-            return StatusBadge(symbol: "exclamationmark.circle.fill", tone: .problem, title: "\(n) need\(n == 1 ? "s" : "") attention" + suffix,
-                               detail: "Some notes need a decision from you.")
+            return StatusBadge(symbol: "exclamationmark.circle.fill", tone: .problem, title: String(localized: "\(n) needs attention") + suffix,
+                               detail: String(localized: "Some notes need a decision from you."))
         case .signedOut:
-            return StatusBadge(symbol: "person.crop.circle.badge.exclamationmark", tone: .problem, title: "Sign in again",
-                               detail: "GitHub stopped accepting this sign-in. Your notes stay on this device.")
+            return StatusBadge(symbol: "person.crop.circle.badge.exclamationmark", tone: .problem, title: String(localized: "Sign in again"),
+                               detail: String(localized: "GitHub stopped accepting this sign-in. Your notes stay on this device."))
         case .paused(.user):
-            return StatusBadge(symbol: "pause.circle", tone: .quiet, title: "Sync paused", detail: "You paused sync in Settings.")
+            return StatusBadge(symbol: "pause.circle", tone: .quiet, title: String(localized: "Sync paused"), detail: String(localized: "You paused sync in Settings."))
         case let .paused(.rateLimited(until)):
-            let title = until.map { "Sync paused until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Sync paused for now"
-            return StatusBadge(symbol: "pause.circle", tone: .quiet, title: title, detail: "GitHub asked the app to wait. It carries on by itself.")
+            let title = until.map { String(localized: "Sync paused until \($0.formatted(date: .omitted, time: .shortened))") } ?? String(localized: "Sync paused for now")
+            return StatusBadge(symbol: "pause.circle", tone: .quiet, title: title, detail: String(localized: "GitHub asked the app to wait. It carries on by itself."))
         case .offline:
-            return StatusBadge(symbol: "wifi.slash", tone: .quiet, title: "Offline" + suffix,
-                               detail: "Changes stay on this device and go to GitHub when you're back online.")
+            return StatusBadge(symbol: "wifi.slash", tone: .quiet, title: String(localized: "Offline") + suffix,
+                               detail: String(localized: "Changes stay on this device and go to GitHub when you're back online."))
         case .retrying:
-            return StatusBadge(symbol: "clock.arrow.circlepath", tone: .waiting, title: "Trying again soon" + suffix,
-                               detail: "GitHub didn't answer. The app tries again by itself.")
+            return StatusBadge(symbol: "clock.arrow.circlepath", tone: .waiting, title: String(localized: "Trying again soon") + suffix,
+                               detail: String(localized: "GitHub didn't answer. The app tries again by itself."))
         case .accessLost:
-            return StatusBadge(symbol: "lock.slash", tone: .problem, title: "Can't reach your notes",
-                               detail: "Brain Notes no longer has access to these notes on GitHub. Choose your notes again in Settings.")
+            return StatusBadge(symbol: "lock.slash", tone: .problem, title: String(localized: "Can't reach your notes"),
+                               detail: String(localized: "Brain Notes no longer has access to these notes on GitHub. Choose your notes again in Settings."))
         case .installationTruncated:
-            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: "Too many repositories",
-                               detail: DiscoveryResult.truncatedMessage)
+            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: String(localized: "Too many repositories"),
+                               detail: DiscoveryResult.localizedTruncatedMessage)
         case .publicRepo:
-            return StatusBadge(symbol: "lock.trianglebadge.exclamationmark", tone: .problem, title: "Private notes only",
-                               detail: RepoTarget.publicRepoMessage)
+            return StatusBadge(symbol: "lock.trianglebadge.exclamationmark", tone: .problem, title: String(localized: "Private notes only"),
+                               detail: RepoTarget.localizedPublicRepoMessage)
         case let .accountMismatch(login):
-            return StatusBadge(symbol: "person.crop.circle.badge.xmark", tone: .problem, title: "Different GitHub account",
+            return StatusBadge(symbol: "person.crop.circle.badge.xmark", tone: .problem, title: String(localized: "Different GitHub account"),
                                detail: AppModel.accountMismatchMessage(login: login))
         case let .accountCheckFailed(unauthorized):
-            return StatusBadge(symbol: "person.crop.circle.badge.exclamationmark", tone: .problem, title: "Verify your GitHub account",
+            return StatusBadge(symbol: "person.crop.circle.badge.exclamationmark", tone: .problem, title: String(localized: "Verify your GitHub account"),
                                detail: unauthorized
-                                   ? "GitHub didn’t accept this sign-in. Sign in again or try again to confirm your account."
+                                   ? String(localized: "GitHub didn’t accept this sign-in. Sign in again or try again to confirm your account.")
                                    : AppModel.accountCheckFailedMessage)
         case let .repoTooLarge(limit):
-            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: "Notes space too large",
-                               detail: limit.message)
+            return StatusBadge(symbol: "exclamationmark.triangle.fill", tone: .problem, title: String(localized: "Notes space too large"),
+                               detail: limit.localizedMessage)
         }
     }
 }
