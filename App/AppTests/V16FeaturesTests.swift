@@ -1,6 +1,7 @@
 import AppKit
 import BrainNotesKit
 import Foundation
+import os
 import XCTest
 @testable import BrainNotes
 
@@ -185,5 +186,19 @@ final class V16FeaturesTests: XCTestCase {
         router.setUsesStack(true)
         XCTAssertTrue(router.usesStack)
         XCTAssertEqual(router.path, [.folder("projects"), .note("projects/plan.md")])
+    }
+
+    // MARK: 6. Regression: Reading `isPinned` During View Rendering Never Mutates `@Observable` State
+
+    func testIsPinnedDoesNotTriggerSelfInvalidatingObservationLoop() async throws {
+        let (app, _) = try await makeDemoApp(usesStack: false)
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = app.isPinned("README.md")
+            _ = app.isPinned("projects/plan.md")
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+        XCTAssertFalse(invalidated.withLock { $0 }, "Reading app.isPinned during SwiftUI body evaluation must never mutate @Observable properties")
     }
 }

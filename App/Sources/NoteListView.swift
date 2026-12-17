@@ -999,7 +999,7 @@ struct NoteLinkRow: View {
         #else
         let targets = contextTargetPaths
         let batch = targets.count > 1
-        let anyUnpinned = targets.contains { !app.isPinned($0) }
+        let anyUnpinned = batch ? targets.contains { !app.isPinned($0) } : !note.isPinned
 
         Button {
             Task { await app.setPinned(anyUnpinned, paths: targets) }

@@ -345,16 +345,16 @@ final class AppModel {
     private var router: Router?
     private var startedOnce = false
     private var currentPhase: ScenePhase = .active
-    private weak var openEditor: NoteEditorModel?
+    @ObservationIgnored private weak var openEditor: NoteEditorModel?
     private final class WeakEditor {
         weak var editor: NoteEditorModel?
         init(_ editor: NoteEditorModel) { self.editor = editor }
     }
-    private var openEditors: [WeakEditor] = []
+    @ObservationIgnored private var openEditors: [WeakEditor] = []
 
+    /// Pure, non-mutating snapshot of mounted editors (pruning runs only in `editorAppeared`/`editorDisappeared`).
     private var liveOpenEditors: [NoteEditorModel] {
-        openEditors.removeAll { $0.editor == nil }
-        return openEditors.compactMap(\.editor)
+        openEditors.compactMap(\.editor)
     }
 
     func saveAllOpenEditors() async {
