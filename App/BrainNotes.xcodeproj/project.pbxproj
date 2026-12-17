@@ -20,6 +20,7 @@
 		2FCFCD12F7C71BCF01464099 /* BlackHoleDelete.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09DEEE4052D895032F9C411 /* BlackHoleDelete.swift */; };
 		361C1454218CA1C26AEFB3B5 /* FoldersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A59CE46BE9E005805AB2A7EF /* FoldersView.swift */; };
 		398D17726CCEC73D7BD0F36F /* PeekPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E682649B64F1999E094ECEB /* PeekPreviews.swift */; };
+		39F44EF2C042B9EA25F4F4B3 /* DeepLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54A49A1769B32403EDBEAFCA /* DeepLinkTests.swift */; };
 		41A9D09A7BDDA7FE1CABD6B9 /* BrainNotesKit in Frameworks */ = {isa = PBXBuildFile; productRef = FD67A597AF23307CDDECBFC6 /* BrainNotesKit */; };
 		44C17E675A5BC628567981B7 /* BlackHole.metal in Sources */ = {isa = PBXBuildFile; fileRef = 362F33D5D219E09810C16193 /* BlackHole.metal */; };
 		45B945D88DC67BEBB4BF9481 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10396508C7A0D1673E4C6469 /* AppModel.swift */; };
@@ -40,6 +41,8 @@
 		A758833F29AB90D63328DC69 /* AttentionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED653B0091F63C96AA6807D8 /* AttentionViews.swift */; };
 		A8FEDB2E3379F80BB52CC85E /* TableGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFB55B7E5E64A263A7009BA3 /* TableGridTests.swift */; };
 		AACA5284DD1CE83E3A379590 /* LivePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92A5531DFFAD17E4C41B14AF /* LivePreview.swift */; };
+		AE0282D33DBE07C0805761CB /* V15FeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BED08FA8C1285234793D9D76 /* V15FeaturesTests.swift */; };
+		AF9AFA2EB317401ED38B6294 /* QuickSwitcherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4704769253A9B43976938E68 /* QuickSwitcherView.swift */; };
 		B42A8C1C8D7334AFA8366FDF /* SignInAndSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB541EDC4E79881C6054C958 /* SignInAndSettings.swift */; };
 		C00BC6F227C826D6D7C2FAB9 /* StatusIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67DE55063A3461D8653B3FA4 /* StatusIcon.swift */; };
 		C49952AFB87E0F9DA5942216 /* BlackHoleTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F33ADAAB9CC93F90BC5A0AF8 /* BlackHoleTimeline.swift */; };
@@ -49,6 +52,7 @@
 		EC2889B8C8B576139C35F24B /* EditorToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25B1BB4B21AD253958750E25 /* EditorToolbar.swift */; };
 		FD683B8E9261B3550DB68074 /* BrainNotesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897A48485FA96518CFF9BABB /* BrainNotesApp.swift */; };
 		FEFFB8E9FA4E527901BB374B /* NoteScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 773ABD77B43F35BEB7874BBF /* NoteScreen.swift */; };
+		FF6952ED97C661198CBC7518 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D46B8A67655AE8EDE3BE44A /* SpotlightIndex.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -79,10 +83,13 @@
 		2825D191097BCCDC8C91C7B8 /* BlackHoleMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleMetalView.swift; sourceTree = "<group>"; };
 		2912E0FDD4AB9BD5EFF7C4BC /* LocalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationTests.swift; sourceTree = "<group>"; };
 		362F33D5D219E09810C16193 /* BlackHole.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = BlackHole.metal; sourceTree = "<group>"; };
+		3D46B8A67655AE8EDE3BE44A /* SpotlightIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightIndex.swift; sourceTree = "<group>"; };
 		4694BC6F8A5E11E2AA716183 /* ScreenWalkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenWalkTests.swift; sourceTree = "<group>"; };
+		4704769253A9B43976938E68 /* QuickSwitcherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickSwitcherView.swift; sourceTree = "<group>"; };
 		4B44DF1D0B55D9E7E5C12BF4 /* EditorSpikeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSpikeTests.swift; sourceTree = "<group>"; };
 		4BF70828EB3083DF6E356CFD /* BlackHoleDeleteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleDeleteTests.swift; sourceTree = "<group>"; };
 		53B16165C47654BC49F915C4 /* PeekPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeekPreviewTests.swift; sourceTree = "<group>"; };
+		54A49A1769B32403EDBEAFCA /* DeepLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkTests.swift; sourceTree = "<group>"; };
 		63626FF591ABF0ABA3FE2F5D /* TableGridUIKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableGridUIKit.swift; sourceTree = "<group>"; };
 		679167B9394E5B8D4E61506E /* DemoFixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DemoFixtures; sourceTree = SOURCE_ROOT; };
 		67DE55063A3461D8653B3FA4 /* StatusIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusIcon.swift; sourceTree = "<group>"; };
@@ -104,6 +111,7 @@
 		ACB45D0A812B3FEEFC14E0E5 /* MarkdownViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownViews.swift; sourceTree = "<group>"; };
 		AFB55B7E5E64A263A7009BA3 /* TableGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableGridTests.swift; sourceTree = "<group>"; };
 		B0B766096A0912D8E2EAE1D0 /* BrainChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainChrome.swift; sourceTree = "<group>"; };
+		BED08FA8C1285234793D9D76 /* V15FeaturesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V15FeaturesTests.swift; sourceTree = "<group>"; };
 		BFD0136F5CA3A62D8BA49772 /* BrainNotesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainNotesUITests.swift; sourceTree = "<group>"; };
 		C68FBFC5E21A1FEA82CEAB11 /* OnboardingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingTests.swift; sourceTree = "<group>"; };
 		C7C23CB5B631288337B091DA /* BrainNotesUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BrainNotesUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -209,6 +217,7 @@
 			isa = PBXGroup;
 			children = (
 				4BF70828EB3083DF6E356CFD /* BlackHoleDeleteTests.swift */,
+				54A49A1769B32403EDBEAFCA /* DeepLinkTests.swift */,
 				4B44DF1D0B55D9E7E5C12BF4 /* EditorSpikeTests.swift */,
 				77235041B45AD285CAD308F9 /* LivePreviewTests.swift */,
 				2912E0FDD4AB9BD5EFF7C4BC /* LocalizationTests.swift */,
@@ -217,6 +226,7 @@
 				4694BC6F8A5E11E2AA716183 /* ScreenWalkTests.swift */,
 				AFB55B7E5E64A263A7009BA3 /* TableGridTests.swift */,
 				7C8EEAB354BA86318E3D4D40 /* UndoRedoTests.swift */,
+				BED08FA8C1285234793D9D76 /* V15FeaturesTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -242,8 +252,10 @@
 				834C25B0CD9266AA1D37FEB8 /* NoteListView.swift */,
 				773ABD77B43F35BEB7874BBF /* NoteScreen.swift */,
 				9E682649B64F1999E094ECEB /* PeekPreviews.swift */,
+				4704769253A9B43976938E68 /* QuickSwitcherView.swift */,
 				930FF546E4262B9BE7D586F4 /* RootView.swift */,
 				EB541EDC4E79881C6054C958 /* SignInAndSettings.swift */,
+				3D46B8A67655AE8EDE3BE44A /* SpotlightIndex.swift */,
 				67DE55063A3461D8653B3FA4 /* StatusIcon.swift */,
 				FDF34C314375BCC9F7B7FE64 /* TableGrid.swift */,
 				6AD2BD823C9717FEAA57D353 /* TableGridAppKit.swift */,
@@ -414,6 +426,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6F2CAC053FD2B913036E11F6 /* BlackHoleDeleteTests.swift in Sources */,
+				39F44EF2C042B9EA25F4F4B3 /* DeepLinkTests.swift in Sources */,
 				1C225EE532CA7A783341A45E /* EditorSpikeTests.swift in Sources */,
 				04F7FA91C3841D3B023EF107 /* LivePreviewTests.swift in Sources */,
 				0E61D7EE10583379F7280F55 /* LocalizationTests.swift in Sources */,
@@ -422,6 +435,7 @@
 				17F7E15F5A0360E47DE9827D /* ScreenWalkTests.swift in Sources */,
 				A8FEDB2E3379F80BB52CC85E /* TableGridTests.swift in Sources */,
 				4D7F9757188DA3A071048E58 /* UndoRedoTests.swift in Sources */,
+				AE0282D33DBE07C0805761CB /* V15FeaturesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -457,8 +471,10 @@
 				FEFFB8E9FA4E527901BB374B /* NoteScreen.swift in Sources */,
 				8F8E63F7B32DD3155326099C /* OnboardingFlow.swift in Sources */,
 				398D17726CCEC73D7BD0F36F /* PeekPreviews.swift in Sources */,
+				AF9AFA2EB317401ED38B6294 /* QuickSwitcherView.swift in Sources */,
 				D75170C07EC87A4F1C69C794 /* RootView.swift in Sources */,
 				B42A8C1C8D7334AFA8366FDF /* SignInAndSettings.swift in Sources */,
+				FF6952ED97C661198CBC7518 /* SpotlightIndex.swift in Sources */,
 				C00BC6F227C826D6D7C2FAB9 /* StatusIcon.swift in Sources */,
 				7885D1DD3F9C7672B9EA0C46 /* TableGrid.swift in Sources */,
 				C5B296A732862261EBA021BE /* TableGridAppKit.swift in Sources */,
@@ -489,12 +505,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				"CODE_SIGN_ENTITLEMENTS[config=Debug][sdk=macosx*]" = BrainNotes.debug.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_ENTITLEMENTS)";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = BrainNotes.ios.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = BrainNotes.ios.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[config=Debug][sdk=macosx*]" = "-";
 				"CODE_SIGN_IDENTITY[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_IDENTITY)";
 				"CODE_SIGN_STYLE[config=Debug][sdk=macosx*]" = Manual;
 				"CODE_SIGN_STYLE[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_SIGN_STYLE)";
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 22;
 				DEAD_CODE_STRIPPING = YES;
 				"DEVELOPMENT_TEAM[config=Debug][sdk=macosx*]" = "";
 				"DEVELOPMENT_TEAM[config=Release][sdk=macosx*]" = 7V4A6JBG4R;
@@ -511,7 +529,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.itamargendelman.brainnotes;
 				PRODUCT_NAME = BrainNotes;
 				SDKROOT = auto;
@@ -692,12 +710,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				"CODE_SIGN_ENTITLEMENTS[config=Debug][sdk=macosx*]" = BrainNotes.debug.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_ENTITLEMENTS)";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = BrainNotes.ios.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = BrainNotes.ios.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[config=Debug][sdk=macosx*]" = "-";
 				"CODE_SIGN_IDENTITY[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_IDENTITY)";
 				"CODE_SIGN_STYLE[config=Debug][sdk=macosx*]" = Manual;
 				"CODE_SIGN_STYLE[config=Release][sdk=macosx*]" = "$(BN_MAC_RELEASE_SIGN_STYLE)";
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 22;
 				DEAD_CODE_STRIPPING = YES;
 				"DEVELOPMENT_TEAM[config=Debug][sdk=macosx*]" = "";
 				"DEVELOPMENT_TEAM[config=Release][sdk=macosx*]" = 7V4A6JBG4R;
@@ -714,7 +734,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.itamargendelman.brainnotes;
 				PRODUCT_NAME = BrainNotes;
 				SDKROOT = auto;

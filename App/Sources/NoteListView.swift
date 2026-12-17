@@ -347,6 +347,15 @@ struct NoteListView: View {
     private var folderMoreMenu: some View {
         Menu {
             #if os(iOS)
+            if app.canPresentQuickSwitcher {
+                Button {
+                    app.presentQuickSwitcher()
+                } label: {
+                    Label("Quick Open…", systemImage: "sparkle.magnifyingglass")
+                }
+                .accessibilityIdentifier("list.more.quickOpen")
+            }
+
             Button {
                 withAnimation(.snappy(duration: 0.22)) {
                     selectedOnPhone.removeAll()
@@ -929,6 +938,14 @@ struct NoteLinkRow: View {
         } label: {
             Label("Duplicate Note", systemImage: "plus.square.on.square")
         }
+
+        if NoteDeepLink.url(forPath: note.path) != nil {
+            Button {
+                app.copyNoteLink(for: note.path)
+            } label: {
+                Label("Copy Note Link", systemImage: "link")
+            }
+        }
         #else
         let targets = contextTargetPaths
         let batch = targets.count > 1
@@ -977,6 +994,14 @@ struct NoteLinkRow: View {
             }
         } label: {
             Label("Share Note", systemImage: "square.and.arrow.up")
+        }
+
+        if !batch, NoteDeepLink.url(forPath: note.path) != nil {
+            Button {
+                app.copyNoteLink(for: note.path)
+            } label: {
+                Label("Copy Note Link", systemImage: "link")
+            }
         }
 
         Divider()

@@ -347,15 +347,24 @@ import Testing
         #expect(base.contains("BN_MAC_RELEASE_TEAM_OR_NONE = $(DEVELOPMENT_TEAM:default=NONE)"))
         #expect(base.contains("BN_MAC_RELEASE_ENTITLEMENTS_NO = BrainNotes.entitlements"))
         #expect(base.contains("BN_MAC_RELEASE_ENTITLEMENTS_YES = BrainNotes.adhoc.entitlements"))
-        // Team-signed Release carries the app's keychain group; the ad-hoc fallback can't, and doesn't.
+        // Team-signed Release carries the app's keychain group and Universal Links domain; the ad-hoc fallback can't, and doesn't.
         let release = try read("BrainNotes.entitlements"), adhoc = try read("BrainNotes.adhoc.entitlements")
+        let iosEntitlements = try read("BrainNotes.ios.entitlements")
         #expect(release.contains("<key>keychain-access-groups</key>"))
         #expect(release.contains("<string>$(AppIdentifierPrefix)com.itamargendelman.brainnotes</string>"))
         #expect(!adhoc.contains("keychain-access-groups"))
+        #expect(!adhoc.contains("com.apple.developer.associated-domains"))
         for entitlements in [release, adhoc] {
             #expect(entitlements.contains("<key>com.apple.security.app-sandbox</key>"))
             #expect(entitlements.contains("<key>com.apple.security.network.client</key>"))
         }
+        for entitlements in [release, iosEntitlements] {
+            #expect(entitlements.contains("<key>com.apple.developer.associated-domains</key>"))
+            #expect(entitlements.contains("<string>applinks:brain-notes-app.vercel.app</string>"))
+            #expect(!entitlements.contains("?mode=developer"), "distribution entitlements must not ship developer mode")
+        }
+        #expect(!iosEntitlements.contains("com.apple.security.app-sandbox"), "iOS entitlements must not carry macOS-only sandbox key")
+        #expect(spec.contains("CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: BrainNotes.ios.entitlements"))
     }
 
     /// Audit S-L1. The device code opens this sign-in for a few minutes. On iOS it stays on the device and expires with
@@ -417,7 +426,8 @@ import Testing
         }
         let drop = try body(of: "private func dropSession() {")
         for needle in ["listener?.cancel()", "session = nil", "undoDismissTask?.cancel()", "undoDismissTask = nil", "blackHole = nil",
-                       "blackHoleSnapshots = []", "openEditor = nil", "changedPaths = []", "moved = nil"] {
+                       "blackHoleSnapshots = []", "openEditor = nil", "changedPaths = []", "moved = nil",
+                       "clearPendingPageDeepLink()", "dismissDeepLinkNotice()"] {
             #expect(drop.contains(needle), "dropSession: \(needle)")
         }
         for signature in ["func startSampleNotes() async {", "func leaveSampleNotes() async {",
@@ -443,19 +453,22 @@ import Testing
         #expect(swirl.contains("guard session === s else { return }"))
     }
 
-    /// All that defaults ever hold: three yes/no flags, under keys fixed in one place.
+    /// All that defaults ever hold: three yes/no onboarding flags and the numeric device-local editor zoom scale, under
+    /// keys fixed in one place (never note content, paths, repo names, or credentials).
     @Test func defaultsHoldOnlyTheOnboardingFlags() throws {
         let all = try sources()
         let model = try #require(all.first { $0.0.hasSuffix("App/Sources/AppModel.swift") }?.1)
         #expect(model.contains("static let onboardedKey = \"bn.onboarded\""))
         #expect(model.contains("static let sampleModeKey = \"bn.sampleMode\""))
         #expect(model.contains("static let installedKey = \"bn.installed\""))
+        #expect(model.contains("static let editorZoomKey = \"bn.editorZoomScale\""))
         let writes = model.split(separator: "\n").filter { $0.contains("defaults.set(") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
         #expect(Set(writes) == [
             "defaults.set(true, forKey: Self.onboardedKey)",
             "defaults.set(true, forKey: Self.sampleModeKey)",
             "defaults.set(true, forKey: Self.installedKey)",
+            "defaults.set(Double(next), forKey: Self.editorZoomKey)",
         ])
         for (path, text) in all where path.contains("/App/Sources/") {
             for line in text.split(separator: "\n") where line.contains("@AppStorage(") {

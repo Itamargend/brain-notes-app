@@ -69,9 +69,52 @@ struct RootView: View {
             .sheetPrivacyCover()
             #endif
         }
+        .sheet(isPresented: $app.isPresentingQuickSwitcher) {
+            QuickSwitcherView()
+                .tint(Color("AccentColor"))
+                #if os(iOS)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
+                #endif
+                .sheetPrivacyCover()
+        }
         .overlay {
             BlackHoleOverlay()
         }
+        .overlay(alignment: .bottom) {
+            if let notice = app.deepLinkNotice {
+                DeepLinkNoticePill(message: notice) {
+                    app.dismissDeepLinkNotice()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: app.deepLinkNotice)
+    }
+}
+
+/// Quiet transient floating toast for deep-link status (missing note or copied link).
+private struct DeepLinkNoticePill: View {
+    let message: String
+    var dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: dismiss)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("deeplink.notice")
     }
 }
 
@@ -239,7 +282,9 @@ private struct SplitRoot: View {
             #endif
         }
         .onChange(of: router.content) { _, _ in
-            app.clearNoteSelection()
+            if router.detail == nil {
+                app.clearNoteSelection()
+            }
         }
     }
 

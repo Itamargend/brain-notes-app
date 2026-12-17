@@ -940,6 +940,13 @@ struct SettingsView: View {
     }
     #endif
 
+    private var spotlightIndexingBinding: Binding<Bool> {
+        Binding(
+            get: { app.listPreferences.spotlightIndexingEnabled },
+            set: { newValue in app.setSpotlightIndexingEnabled(newValue) }
+        )
+    }
+
     private var isSignedOut: Bool {
         if case .signedOut = app.snapshot.state { return true }
         return false
@@ -1013,12 +1020,28 @@ struct SettingsView: View {
             Section {
                 Toggle("Hide notes when inactive", isOn: hideWhenInactiveBinding)
                     .accessibilityIdentifier("settings.hideWhenInactive")
+                if !app.sampleMode {
+                    Toggle("Show notes in Spotlight", isOn: spotlightIndexingBinding)
+                        .accessibilityIdentifier("settings.spotlight")
+                }
             } header: {
                 Text("Privacy")
             } footer: {
-                Text("Blurs Brain Notes when you switch to another app (useful for screen sharing).")
+                Text(app.sampleMode
+                     ? String(localized: "Blurs Brain Notes when you switch to another app (useful for screen sharing).")
+                     : String(localized: "Blurs Brain Notes when you switch to another app. Spotlight indexing stays on this device and clears automatically when you sign out or switch repos."))
             }
             #else
+            if !app.sampleMode {
+                Section {
+                    Toggle("Show notes in Spotlight", isOn: spotlightIndexingBinding)
+                        .accessibilityIdentifier("settings.spotlight")
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text("Find your notes from Spotlight search. Indexed locally on this device and cleared automatically when you sign out or switch repos.")
+                }
+            }
             Section {
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) {

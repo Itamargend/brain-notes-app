@@ -66,6 +66,8 @@ public enum MarkdownInline {
         public var spans: [Span]
         /// Backslashes that make the next character plain.
         public var escapes: [NSRange]
+        /// Empty paired inline delimiters (`****`, `~~~~`, `====`, `<u></u>`, `<mark></mark>`) hidden in Live Preview.
+        public var emptyMarks: [NSRange] = []
         /// Where the text begins: behind the marker and any direction mark.
         public var textStart = 0
         /// The direction mark at this line's start, if it has one. Invisible, and no syntax: never among `marks`.
@@ -100,6 +102,7 @@ public enum MarkdownInline {
                 if span.close.length > 0 { raw.append(span.close) }
             }
             for esc in escapes where esc.length > 0 { raw.append(esc) }
+            for em in emptyMarks where em.length > 0 { raw.append(em) }
             raw.sort { $0.location == $1.location ? $0.length < $1.length : $0.location < $1.location }
             var merged: [NSRange] = []
             merged.reserveCapacity(raw.count)
@@ -142,6 +145,7 @@ public enum MarkdownInline {
                 marker: nil,
                 spans: scanner.spans.sorted { $0.whole.location < $1.whole.location },
                 escapes: scanner.escapes,
+                emptyMarks: scanner.emptyMarks,
                 textStart: dirMark.map { $0 + 1 } ?? 0,
                 directionMark: dirMark
             )
@@ -188,6 +192,7 @@ public enum MarkdownInline {
         var scanner = SpanScanner(u, from: parsed.contentStart)
         scanner.run()
         return Line(block: block, marker: marker, spans: scanner.spans.sorted { $0.whole.location < $1.whole.location }, escapes: scanner.escapes,
+                    emptyMarks: scanner.emptyMarks,
                     textStart: parsed.contentStart, directionMark: parsed.mark,
                     innerHeadingMarker: parsed.innerHeading.map { NSRange(location: $0.range.lowerBound, length: $0.range.count) },
                     innerHeadingLevel: parsed.innerHeading?.level,
@@ -200,7 +205,7 @@ public enum MarkdownInline {
     public static func inline(units u: [UInt16]) -> Line {
         var scanner = SpanScanner(u, from: 0)
         scanner.run()
-        return Line(block: .plain, marker: nil, spans: scanner.spans.sorted { $0.whole.location < $1.whole.location }, escapes: scanner.escapes)
+        return Line(block: .plain, marker: nil, spans: scanner.spans.sorted { $0.whole.location < $1.whole.location }, escapes: scanner.escapes, emptyMarks: scanner.emptyMarks)
     }
 
     /// The text of one line with its syntax gone: what a reader sees. For naming a note from its first line.
@@ -329,6 +334,7 @@ private struct SpanScanner {
     let start: Int
     var spans: [MarkdownInline.Span] = []
     var escapes: [NSRange] = []
+    var emptyMarks: [NSRange] = []
     private var delimiters: [Delimiter] = []
     /// The `](url)` ahead of a link whose text is being scanned.
     private var jumps: [Int: Int] = [:]
@@ -540,6 +546,10 @@ private struct SpanScanner {
     /// `==text==` default highlight (mint). Scans inner content so nested bold/links continue to pair.
     private mutating func equalHighlight(at i: Int) -> Int {
         let count = run(of: 0x3D, at: i)
+        if count == 4 {
+            emptyMarks.append(NSRange(location: i, length: 4))
+            return i + 4
+        }
         guard count == 2 else { return i + count }
         if noClosingEquals { return i + 2 }
         let contentStart = i + 2
@@ -581,7 +591,11 @@ private struct SpanScanner {
             guard !noClosingUTag else { return i + 1 }
             let contentStart = i + 3
             var reachedEnd = false
-            if let close = findASCII(Self.tagCloseU, from: contentStart, forbid: Self.tagOpenU, reachedEnd: &reachedEnd), close > contentStart {
+            if let close = findASCII(Self.tagCloseU, from: contentStart, forbid: Self.tagOpenU, reachedEnd: &reachedEnd) {
+                if close == contentStart {
+                    emptyMarks.append(NSRange(location: i, length: (close + 4) - i))
+                    return close + 4
+                }
                 spans.append(.init(
                     kind: .underline,
                     open: NSRange(location: i, length: 3),
@@ -598,7 +612,11 @@ private struct SpanScanner {
             guard !noClosingMarkTag else { return i + 1 }
             let contentStart = i + 6
             var reachedEnd = false
-            if let close = findASCII(Self.tagCloseMark, from: contentStart, forbid: Self.tagForbidMark, reachedEnd: &reachedEnd), close > contentStart {
+            if let close = findASCII(Self.tagCloseMark, from: contentStart, forbid: Self.tagForbidMark, reachedEnd: &reachedEnd) {
+                if close == contentStart {
+                    emptyMarks.append(NSRange(location: i, length: (close + 7) - i))
+                    return close + 7
+                }
                 spans.append(.init(
                     kind: .highlight(.mint),
                     open: NSRange(location: i, length: 6),
@@ -622,7 +640,11 @@ private struct SpanScanner {
                     let openLen = (k + 2) - i
                     let contentStart = k + 2
                     var reachedEnd = false
-                    if let close = findASCII(Self.tagCloseMark, from: contentStart, forbid: Self.tagForbidMark, reachedEnd: &reachedEnd), close > contentStart {
+                    if let close = findASCII(Self.tagCloseMark, from: contentStart, forbid: Self.tagForbidMark, reachedEnd: &reachedEnd) {
+                        if close == contentStart {
+                            emptyMarks.append(NSRange(location: i, length: (close + 7) - i))
+                            return close + 7
+                        }
                         spans.append(.init(
                             kind: .highlight(color),
                             open: NSRange(location: i, length: openLen),
@@ -672,8 +694,14 @@ private struct SpanScanner {
     private mutating func delimiterRun(at i: Int) -> Int {
         let char = u[i]
         let count = run(of: char, at: i)
-        // `~~` only: a single tilde is plain text.
-        if char == 0x7E, count != 2 { return i + count }
+        // `~~` only: a single tilde is plain text; `~~~~` is an empty strikethrough pair.
+        if char == 0x7E {
+            if count == 4 {
+                emptyMarks.append(NSRange(location: i, length: 4))
+                return i + 4
+            }
+            if count != 2 { return i + count }
+        }
         let before = i > start ? u[i - 1] : 0x20
         let after = i + count < u.count ? u[i + count] : 0x20
         let beforeWhite = isWhiteSpace(before), afterWhite = isWhiteSpace(after)
@@ -690,6 +718,9 @@ private struct SpanScanner {
         }
         if canOpen || canClose {
             delimiters.append(Delimiter(char: char, location: i, count: count, originalCount: count, canOpen: canOpen, canClose: canClose))
+        } else if char == 0x2A, count == 4 {
+            // Standalone empty bold pair (`****` surrounded by whitespace or at line edges).
+            emptyMarks.append(NSRange(location: i, length: 4))
         }
         return i + count
     }
@@ -742,11 +773,16 @@ private struct SpanScanner {
         // Bold still open at the line's end, as in `**Shana`: while it is being typed, or when its pair went to another
         // line. It reads as bold to the end of the line, with the mark hidden like any other. Not `2**n`, which can close
         // as well as open, and only ever bold: a lone `*` or `_` in front of a word is too often just that character.
-        for delimiter in delimiters where delimiter.char == 0x2A && delimiter.originalCount == 2 && delimiter.count == 2 && delimiter.canOpen && !delimiter.canClose {
-            spans.append(.init(kind: .bold,
-                               open: NSRange(location: delimiter.location, length: 2),
-                               content: NSRange(location: delimiter.location + 2, length: u.count - delimiter.location - 2),
-                               close: NSRange(location: u.count, length: 0)))
+        for delimiter in delimiters {
+            if delimiter.char == 0x2A && delimiter.originalCount == 2 && delimiter.count == 2 && delimiter.canOpen && !delimiter.canClose {
+                spans.append(.init(kind: .bold,
+                                   open: NSRange(location: delimiter.location, length: 2),
+                                   content: NSRange(location: delimiter.location + 2, length: u.count - delimiter.location - 2),
+                                   close: NSRange(location: u.count, length: 0)))
+            } else if delimiter.char == 0x2A && delimiter.originalCount == 4 && delimiter.count == 4 {
+                // Unpaired `****` (e.g. `2. ****The 14-...` left over after deleting bold text): hide instead of leaking raw syntax.
+                emptyMarks.append(NSRange(location: delimiter.location, length: 4))
+            }
         }
     }
 

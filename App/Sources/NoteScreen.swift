@@ -156,11 +156,15 @@ final class NoteEditorModel {
                 return try s.store.createNote(folder: folder, text: text)
             }.value
             if let saved {
+                if let currentPath, !sameBytes(currentPath, saved) {
+                    app.moveFoldState(from: currentPath, to: saved)
+                }
                 path = saved
                 base = text
             }
             saveFailed = false
-            await app.noteSaved()
+            let changed = [currentPath, saved].compactMap { $0 }
+            await app.noteSaved(savedPath: saved ?? currentPath, changedPaths: changed)
         } catch {
             hasUnsaved = true
             saveFailed = true
@@ -229,6 +233,7 @@ struct NoteScreen: View {
     @State private var bridge = EditorBridge()
     @State private var showingMoveSheet = false
     @State private var showingCreatedTimestamp = false
+    @State private var backlinksExpanded = false
     private let autofocusOnOpen: Bool
 
     init(path: String, startEditing: Bool = LaunchOptions.current.screen == "edit" || LaunchOptions.current.screen == "live" || LaunchOptions.current.screen == "table" || LaunchOptions.current.isEditorSpike) {
@@ -279,6 +284,14 @@ struct NoteScreen: View {
                     startCell: model.startCell,
                     bridge: bridge,
                     autofocus: autofocusOnOpen,
+                    zoomScale: app.editorZoomScale,
+                    onZoomChange: { app.setEditorZoomScale($0) },
+                    initialCollapsedHeadings: model.path.map(app.collapsedHeadings(for:)) ?? [],
+                    onCollapsedHeadingsChange: { keys in
+                        if let path = model.path {
+                            app.setCollapsedHeadings(keys, for: path)
+                        }
+                    },
                     onEdit: { model.userEdited($0, app: app) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -288,7 +301,31 @@ struct NoteScreen: View {
                 // text view makes room for them itself: `Coordinator.keyboardMoved`.
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 #endif
+                if let path = model.path {
+                    #if os(iOS)
+                    if !bridge.isKeyboardActive {
+                        BacklinksFooterView(
+                            mentions: app.backlinks(for: path),
+                            isExpanded: $backlinksExpanded,
+                            onSelect: { source in
+                                Task { await app.openLinkedNote(path: source, router: router) }
+                            }
+                        )
+                    }
+                    #else
+                    BacklinksFooterView(
+                        mentions: app.backlinks(for: path),
+                        isExpanded: $backlinksExpanded,
+                        onSelect: { source in
+                            Task { await app.openLinkedNote(path: source, router: router) }
+                        }
+                    )
+                    #endif
+                }
             }
+        }
+        .onChange(of: model.path) { _, _ in
+            backlinksExpanded = false
         }
         .navigationTitle(model.path == nil ? String(localized: "New note") : "")
         #if os(iOS)
@@ -363,6 +400,12 @@ struct NoteScreen: View {
             bridge.onUndoStateChanged = {
                 app.syncActiveEditorUndoState(from: bridge)
             }
+            bridge.onQuickOpen = {
+                bridge.restoreKeyboardAfterSheet = false
+                bridge.showFormatPopover = false
+                bridge.dismissKeyboard?()
+                app.presentQuickSwitcher()
+            }
             app.registerActiveEditorBridge(bridge)
             await model.load(app)
         }
@@ -375,6 +418,12 @@ struct NoteScreen: View {
             }
             bridge.onUndoStateChanged = {
                 app.syncActiveEditorUndoState(from: bridge)
+            }
+            bridge.onQuickOpen = {
+                bridge.restoreKeyboardAfterSheet = false
+                bridge.showFormatPopover = false
+                bridge.dismissKeyboard?()
+                app.presentQuickSwitcher()
             }
             app.registerActiveEditorBridge(bridge)
             app.editorAppeared(model)
@@ -575,6 +624,64 @@ struct NoteScreen: View {
                     }
                     .accessibilityIdentifier("note.find")
 
+                    Button {
+                        bridge.restoreKeyboardAfterSheet = false
+                        bridge.showFormatPopover = false
+                        bridge.dismissKeyboard?()
+                        app.presentQuickSwitcher()
+                    } label: {
+                        Label("Quick Open…", systemImage: "sparkle.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("note.quickOpen")
+
+                    if bridge.hasFoldableHeadings {
+                        if bridge.hasCollapsedHeadings {
+                            Button {
+                                bridge.expandAllSections?()
+                            } label: {
+                                Label("Expand All Sections", systemImage: "rectangle.expand.vertical")
+                            }
+                            .accessibilityIdentifier("note.expandAllSections")
+                        }
+                        if bridge.hasExpandedFoldableHeadings {
+                            Button {
+                                bridge.collapseAllSections?()
+                            } label: {
+                                Label("Collapse All Sections", systemImage: "rectangle.compress.vertical")
+                            }
+                            .accessibilityIdentifier("note.collapseAllSections")
+                        }
+                    }
+
+                    Menu {
+                        Button {
+                            app.zoomInEditor()
+                        } label: {
+                            Label("Zoom In", systemImage: "plus.magnifyingglass")
+                        }
+                        .disabled(!app.canZoomInEditor)
+                        .accessibilityIdentifier("note.zoomIn")
+
+                        Button {
+                            app.zoomOutEditor()
+                        } label: {
+                            Label("Zoom Out", systemImage: "minus.magnifyingglass")
+                        }
+                        .disabled(!app.canZoomOutEditor)
+                        .accessibilityIdentifier("note.zoomOut")
+
+                        Button {
+                            app.resetEditorZoom()
+                        } label: {
+                            Label("Actual Size", systemImage: "1.magnifyingglass")
+                        }
+                        .disabled(!app.canResetEditorZoom)
+                        .accessibilityIdentifier("note.zoomReset")
+                    } label: {
+                        Label("Text Size", systemImage: "textformat.size")
+                    }
+                    .accessibilityIdentifier("note.textSize")
+
                     if model.path != nil {
                         Button {
                             bridge.restoreKeyboardAfterSheet = false
@@ -611,6 +718,15 @@ struct NoteScreen: View {
                         Label("Add Link…", systemImage: "link")
                     }
                     .accessibilityIdentifier("note.addLink")
+
+                    if let path = model.path, NoteDeepLink.url(forPath: path) != nil {
+                        Button {
+                            app.copyNoteLink(for: path)
+                        } label: {
+                            Label("Copy Note Link", systemImage: "link.badge.plus")
+                        }
+                        .accessibilityIdentifier("note.copyLink")
+                    }
 
                     if !NoteEditorModel.hasNoMeaningfulContent(model.body) || model.path != nil {
                         ShareLink(
@@ -880,5 +996,166 @@ struct MoveNoteSheet: View {
             }
             .newFolderPrompt(isPresented: $namingFolder, parent: "")
         }
+    }
+}
+
+/// Quiet, collapsed-by-default backlinks disclosure anchored beneath the editor whenever other notes link here.
+struct BacklinksFooterView: View {
+    let mentions: [AppModel.BacklinkItem]
+    @Binding var isExpanded: Bool
+    let onSelect: (String) -> Void
+
+    private var headerTitle: String {
+        if mentions.count == 1 {
+            return String(localized: "1 Linked Mention")
+        }
+        return String(localized: "\(mentions.count) Linked Mentions")
+    }
+
+    var body: some View {
+        if !mentions.isEmpty {
+            VStack(spacing: 0) {
+                Divider()
+                    .opacity(0.6)
+
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.forward")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 12)
+                        Text(headerTitle)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("note.backlinks.toggle")
+
+                if isExpanded {
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(mentions) { item in
+                                Button {
+                                    onSelect(item.source)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                            Text(item.title)
+                                                .font(.footnote.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            if !item.folder.isEmpty {
+                                                Text(item.folder + "/")
+                                                    .font(.caption2.monospaced())
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        if !item.context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            Text(Self.highlightedContext(for: item))
+                                                .font(.caption)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.primary.opacity(0.05))
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("note.backlink.\(item.source)")
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                    }
+                    .frame(maxHeight: 210)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .accessibilityIdentifier("note.backlinks")
+        }
+    }
+
+    /// Formats a source line cleanly, replacing raw `[[target|alias]]` marks with readable labels and accenting the matching mention.
+    static func highlightedContext(for item: AppModel.BacklinkItem) -> AttributedString {
+        let trimmed = item.context.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return AttributedString("") }
+        let rawLine = boundedContextWindow(trimmed, around: item.link.name, maxCharacters: 240)
+        let links = WikiLinks.parse(rawLine)
+        guard !links.isEmpty else {
+            var plain = AttributedString(rawLine)
+            plain.foregroundColor = .secondary
+            return plain
+        }
+        let bytes = Array(rawLine.utf8)
+        var result = AttributedString()
+        var cursor = 0
+        for link in links {
+            let start = max(cursor, min(link.range.lowerBound, bytes.count))
+            let end = max(start, min(link.range.upperBound, bytes.count))
+            if start > cursor {
+                var chunk = AttributedString(String(decoding: bytes[cursor..<start], as: UTF8.self))
+                chunk.foregroundColor = .secondary
+                result.append(chunk)
+            }
+            let display: String
+            if let alias = link.alias, !alias.isEmpty {
+                display = alias
+            } else if let last = link.name.split(separator: "/").last, !last.isEmpty {
+                display = String(last)
+            } else {
+                display = link.name
+            }
+            var linkChunk = AttributedString(display)
+            if PathPolicy.sameLocation(link.name, item.link.name) {
+                linkChunk.foregroundColor = .accentColor
+                linkChunk.font = .caption.weight(.semibold)
+            } else {
+                linkChunk.foregroundColor = .secondary
+            }
+            result.append(linkChunk)
+            cursor = end
+        }
+        if cursor < bytes.count {
+            var tail = AttributedString(String(decoding: bytes[cursor..<bytes.count], as: UTF8.self))
+            tail.foregroundColor = .secondary
+            result.append(tail)
+        }
+        return result
+    }
+
+    private static func boundedContextWindow(_ line: String, around linkName: String, maxCharacters: Int) -> String {
+        guard line.count > maxCharacters else { return line }
+        let needle = "[[\(linkName)"
+        guard let hit = line.range(of: needle, options: .caseInsensitive)
+                ?? line.range(of: linkName, options: .caseInsensitive) else {
+            return String(line.prefix(maxCharacters)) + "…"
+        }
+        let hitOffset = line.distance(from: line.startIndex, to: hit.lowerBound)
+        let half = maxCharacters / 2
+        let startOffset = max(0, min(hitOffset - half, line.count - maxCharacters))
+        let start = line.index(line.startIndex, offsetBy: startOffset)
+        let end = line.index(start, offsetBy: min(maxCharacters, line.count - startOffset))
+        var slice = String(line[start..<end])
+        if startOffset > 0 { slice = "…" + slice }
+        if end < line.endIndex { slice += "…" }
+        return slice
     }
 }

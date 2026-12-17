@@ -660,9 +660,13 @@ public enum MarkdownEdits {
                         let stripped = strippingSpans(target.innerSpans, inside: target.slice, of: ns)
                         changes.append(Change(target.slice, openMark + stripped + closeMark))
                     } else {
-                        for span in target.innerSpans where !alreadyMatchesTarget(span.kind) {
-                            let innerText = ns.substring(with: span.content)
+                        var lastEnd = -1
+                        for span in target.innerSpans.sorted(by: { $0.whole.location < $1.whole.location }) where !alreadyMatchesTarget(span.kind) {
+                            guard span.whole.location >= lastEnd else { continue }
+                            let nested = target.innerSpans.filter { $0.whole != span.whole && $0.whole.location >= span.content.location && NSMaxRange($0.whole) <= NSMaxRange(span.content) }
+                            let innerText = nested.isEmpty ? ns.substring(with: span.content) : strippingSpans(nested, inside: span.content, of: ns)
                             changes.append(Change(span.whole, openMark + innerText + closeMark))
+                            lastEnd = NSMaxRange(span.whole)
                         }
                     }
                 }
@@ -1059,7 +1063,8 @@ public enum MarkdownEdits {
             let prevContent = ns.substring(with: NSRange(location: prevStart, length: prevContentsEnd - prevStart))
             let movedContent = ns.substring(with: NSRange(location: firstStart, length: lastContentsEnd - firstStart))
             let delta = prevStart - firstStart
-            let newSel = NSRange(location: max(prevStart, selection.location + delta), length: selection.length)
+            let selLoc = min(max(prevStart, selection.location + delta), ns.length)
+            let newSel = NSRange(location: selLoc, length: min(selection.length, ns.length - selLoc))
             let rawEdit = Edit(
                 range: NSRange(location: prevStart, length: lastContentsEnd - prevStart),
                 replacement: movedContent + sep + prevContent,
@@ -1074,7 +1079,8 @@ public enum MarkdownEdits {
             let movedContent = ns.substring(with: NSRange(location: firstStart, length: lastContentsEnd - firstStart))
             let nextContent = ns.substring(with: NSRange(location: nextStart, length: nextContentsEnd - nextStart))
             let delta = (nextContent as NSString).length + (sep as NSString).length
-            let newSel = NSRange(location: selection.location + delta, length: selection.length)
+            let selLoc = min(max(0, selection.location + delta), ns.length)
+            let newSel = NSRange(location: selLoc, length: min(selection.length, ns.length - selLoc))
             let rawEdit = Edit(
                 range: NSRange(location: firstStart, length: nextContentsEnd - firstStart),
                 replacement: nextContent + sep + movedContent,
@@ -1213,20 +1219,63 @@ public enum MarkdownEdits {
     /// `<mark data-color="orange">שלום</mark>` both read right to left.
     public static func isRightToLeft(paragraph: String) -> Bool {
         let utf16 = Array(paragraph.utf16)
-        let line = MarkdownLine(utf16)
-        if let mark = line.mark {
-            return utf16[mark] == MarkdownLine.rightToLeftMark
-        }
         let parsed = MarkdownInline.line(units: utf16)
-        if parsed.marks.isEmpty {
-            return NoteText.isRightToLeft(String(decoding: utf16[(line.marker?.range.upperBound ?? 0)...], as: UTF16.self))
+        return isRightToLeft(units: utf16, line: parsed, marks: parsed.marks)
+    }
+
+    /// Allocation-free direction check reusing an already-parsed `MarkdownInline.Line` and its sorted `marks`.
+    public static func isRightToLeft(units: [UInt16], line: MarkdownInline.Line, marks: [NSRange]) -> Bool {
+        if let mark = line.directionMark {
+            return units[mark] == MarkdownLine.rightToLeftMark
         }
-        var keep = [Bool](repeating: true, count: utf16.count)
-        for m in parsed.marks {
-            for idx in m.location..<NSMaxRange(m) { keep[idx] = false }
+        var i = line.textStart
+        var markIdx = 0
+        while markIdx < marks.count, NSMaxRange(marks[markIdx]) <= i {
+            markIdx += 1
         }
-        let visible = utf16.indices.filter { keep[$0] }.map { utf16[$0] }
-        return NoteText.isRightToLeft(String(decoding: visible, as: UTF16.self))
+        let count = units.count
+        while i < count {
+            if markIdx < marks.count {
+                let m = marks[markIdx]
+                if i >= m.location {
+                    let end = NSMaxRange(m)
+                    if i < end {
+                        i = end
+                        markIdx += 1
+                        continue
+                    }
+                    markIdx += 1
+                    continue
+                }
+            }
+            let u = units[i]
+            if u < 0x80 {
+                if (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A) { return false }
+                i += 1
+                continue
+            }
+            if u >= 0x05D0 && u <= 0x05EA { return true }
+            if u == 0x200F { return true }
+            if u == 0x200E { return false }
+            let scalar: Unicode.Scalar?
+            if (0xD800...0xDBFF).contains(u), i + 1 < count, (0xDC00...0xDFFF).contains(units[i + 1]) {
+                let hi = UInt32(u - 0xD800)
+                let lo = UInt32(units[i + 1] - 0xDC00)
+                scalar = Unicode.Scalar(0x10000 + (hi << 10) + lo)
+                i += 2
+            } else {
+                scalar = Unicode.Scalar(u)
+                i += 1
+            }
+            guard let s = scalar else { continue }
+            switch s.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
+                if s.properties.isAlphabetic || s.properties.generalCategory == .otherLetter { return true }
+            default:
+                if s.properties.isAlphabetic { return false }
+            }
+        }
+        return false
     }
 
     // MARK: helpers
@@ -1257,8 +1306,9 @@ public enum MarkdownEdits {
     }
 
     static func clamped(_ range: NSRange, in ns: NSString) -> NSRange {
-        let location = min(range.location, ns.length)
-        return NSRange(location: location, length: min(range.length, ns.length - location))
+        guard range.location != NSNotFound else { return NSRange(location: 0, length: 0) }
+        let location = min(max(0, range.location), ns.length)
+        return NSRange(location: location, length: min(max(0, range.length), ns.length - location))
     }
 
     /// The paragraphs an action works on: each one the selection touches, not counting one it only reaches the very start
@@ -1316,7 +1366,26 @@ public enum MarkdownEdits {
     }
 
     /// Several changes in text order, as one replacement from the first to the last.
-    static func combined(_ changes: [Change], in ns: NSString, selection: NSRange) -> Edit {
+    static func combined(_ rawChanges: [Change], in ns: NSString, selection: NSRange) -> Edit {
+        let sortedChanges = rawChanges.enumerated().sorted { lhs, rhs in
+            let a = lhs.element.range
+            let b = rhs.element.range
+            if a.location != b.location { return a.location < b.location }
+            let aEmpty = a.length == 0
+            let bEmpty = b.length == 0
+            if aEmpty != bEmpty { return aEmpty }
+            if !aEmpty, a.length != b.length { return a.length > b.length }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+        var changes: [Change] = []
+        changes.reserveCapacity(sortedChanges.count)
+        var maxEnd = -1
+        for change in sortedChanges {
+            guard change.range.location != NSNotFound, change.range.location >= 0, change.range.length >= 0 else { continue }
+            if change.range.location < maxEnd { continue }
+            changes.append(change)
+            maxEnd = NSMaxRange(change.range)
+        }
         func moved(_ p: Int) -> Int {
             var shift = 0
             for change in changes {
@@ -1334,7 +1403,7 @@ public enum MarkdownEdits {
             return p + shift
         }
         let start = moved(selection.location)
-        let after = NSRange(location: start, length: moved(NSMaxRange(selection)) - start)
+        let after = NSRange(location: start, length: max(0, moved(NSMaxRange(selection)) - start))
         guard let first = changes.first, let last = changes.last else {
             return Edit(range: NSRange(location: selection.location, length: 0), replacement: "", selection: selection)
         }
@@ -1342,7 +1411,10 @@ public enum MarkdownEdits {
         var out = ""
         var cursor = first.range.location
         for change in changes {
-            out += ns.substring(with: NSRange(location: cursor, length: change.range.location - cursor))
+            let gap = change.range.location - cursor
+            if gap > 0, cursor + gap <= ns.length {
+                out += ns.substring(with: NSRange(location: cursor, length: gap))
+            }
             out += change.replacement
             cursor = NSMaxRange(change.range)
         }

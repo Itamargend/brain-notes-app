@@ -1,4 +1,5 @@
 import BrainNotesKit
+import CoreSpotlight
 import SwiftUI
 
 #if os(macOS)
@@ -73,6 +74,7 @@ struct BrainNotesApp: App {
         .commands { FormatCommands(app: app) }
         .restorationBehavior(LaunchOptions.current.demo ? .disabled : .automatic)
         .defaultLaunchBehavior(.presented)
+        .handlesExternalEvents(matching: ["*"])
     }
 
     #if DEBUG
@@ -101,6 +103,12 @@ struct BrainNotesApp: App {
             }
             .onOpenURL { url in
                 app.handleOpenURL(url)
+            }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                app.handleUserActivity(activity)
+            }
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                app.handleSpotlightActivity(activity)
             }
             // Plan P2-4: note text must not show in the app switcher snapshot.
             // B7-3: on a Mac, nor in an unfocused window (Command-Tab, another app in front, screen sharing).

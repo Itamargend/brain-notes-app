@@ -199,15 +199,45 @@ extension MarkdownEdits {
     /// `at` is behind the item's marker. With text, the item goes on: a new one of the same kind, its number the next, a task
     /// unticked, carrying a direction mark if this one has one, with what was behind the caret. With no text, the list ends
     /// here: one level out if it is nested, or the marker goes and the line stays, with what follows starting again at 1.
+    /// True when the item's content has no visible characters (only whitespace, direction marks, or empty delimiter pairs like `****`).
+    private static func isEffectivelyBlankItemContent(_ units: [UInt16], from contentStart: Int) -> Bool {
+        guard contentStart < units.count else { return true }
+        if units[contentStart...].allSatisfy(isBlankUnit) { return true }
+        let parsed = MarkdownInline.line(units: units)
+        var ignored = [Bool](repeating: false, count: units.count)
+        for em in parsed.emptyMarks {
+            for i in max(contentStart, em.location)..<min(units.count, NSMaxRange(em)) {
+                ignored[i] = true
+            }
+        }
+        // Also treat a lone unclosed `**` followed only by blank units as empty content.
+        for span in parsed.spans where span.kind == .bold && span.close.length == 0 {
+            let start = max(contentStart, span.content.location)
+            if units[start..<min(units.count, NSMaxRange(span.content))].allSatisfy(isBlankUnit) {
+                for i in max(contentStart, span.open.location)..<min(units.count, NSMaxRange(span.open)) {
+                    ignored[i] = true
+                }
+            }
+        }
+        for i in contentStart..<units.count {
+            if !ignored[i] && !isBlankUnit(units[i]) { return false }
+        }
+        return true
+    }
+
     static func returnInItem(_ p: Paragraph, at place: LinePlace, ending: String, in ns: NSString) -> Edit {
         let item = p.line
         let marker = item.marker!
-        if p.units[item.contentStart...].allSatisfy(isBlankUnit) {
+        if isEffectivelyBlankItemContent(p.units, from: item.contentStart) {
             let caret = NSRange(location: p.range.location + item.contentStart, length: 0)
             if item.indentEnd > 0 {
                 let fences = FencedCode(text: ns)
-                let moved = reindentingWithWhatIsNested(p, to: outdentTarget(of: p, in: ns, fences: fences), in: ns, fences: fences)
-                return numbering(after: combined(moved.changes, in: ns, selection: caret), in: ns)
+                var moved = reindentingWithWhatIsNested(p, to: outdentTarget(of: p, in: ns, fences: fences), in: ns, fences: fences)
+                if item.contentStart < p.units.count {
+                    moved.changes.append(Change(NSRange(location: p.range.location + item.contentStart, length: p.units.count - item.contentStart), ""))
+                }
+                let ordered = moved.changes.sorted { $0.range.location < $1.range.location }
+                return numbering(after: combined(ordered, in: ns, selection: caret), in: ns)
             }
             let edit = combined([Change(p.range, "")], in: ns, selection: caret)
             return marker.kind == .numbered ? numbering(after: edit, in: ns, restartBelow: true) : edit
@@ -223,7 +253,12 @@ extension MarkdownEdits {
         }
         if let mark = item.mark { next += String(decoding: [p.units[mark]], as: UTF16.self) }
         let indent = String(decoding: p.units[0..<item.indentEnd], as: UTF16.self)
-        let edit = inserting(place.closers + ending + indent + next + place.openers, at: p.range.location + max(place.at, item.contentStart))
+        let insertLocation = p.range.location + max(place.at, item.contentStart)
+        let stripLen = place.at >= item.contentStart ? place.stripLength : 0
+        let replacement = place.closers + ending + indent + next + place.openers
+        let edit = Edit(range: NSRange(location: insertLocation, length: stripLen),
+                        replacement: replacement,
+                        selection: NSRange(location: insertLocation + (replacement as NSString).length, length: 0))
         return marker.kind == .numbered ? numbering(after: edit, in: ns) : edit
     }
 

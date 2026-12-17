@@ -23,6 +23,8 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var pinnedCollapsed: Bool
     /// macOS opt-in privacy blur when switching to another app (OFF by default so notes stay readable side-by-side).
     public var hideWhenInactive: Bool
+    /// Opt-in on-device Apple Spotlight indexing (`CoreSpotlight`, OFF by default; wiped on Sign Out / Repo Switch).
+    public var spotlightIndexingEnabled: Bool
 
     public init(
         sortBy: NoteSortField = .defaultEdited,
@@ -30,7 +32,8 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         titleAscending: Bool = true,
         groupByDate: Bool = true,
         pinnedCollapsed: Bool = false,
-        hideWhenInactive: Bool = false
+        hideWhenInactive: Bool = false,
+        spotlightIndexingEnabled: Bool = false
     ) {
         self.sortBy = sortBy
         self.newestFirst = newestFirst
@@ -38,6 +41,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         self.groupByDate = groupByDate
         self.pinnedCollapsed = pinnedCollapsed
         self.hideWhenInactive = hideWhenInactive
+        self.spotlightIndexingEnabled = spotlightIndexingEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -48,6 +52,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         groupByDate = try c.decodeIfPresent(Bool.self, forKey: .groupByDate) ?? true
         pinnedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .pinnedCollapsed) ?? false
         hideWhenInactive = try c.decodeIfPresent(Bool.self, forKey: .hideWhenInactive) ?? false
+        spotlightIndexingEnabled = try c.decodeIfPresent(Bool.self, forKey: .spotlightIndexingEnabled) ?? false
     }
 
     /// Sort a slice of notes according to these preferences.

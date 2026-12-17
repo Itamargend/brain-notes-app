@@ -160,6 +160,9 @@ public enum TableEdits {
     /// the same. If it isn't, a blank line under the table above, or over the table below, is what keeps them apart.
     private static func guarded(_ replacement: String, replacing range: NSRange, in ns: NSString, spans: [Span]) -> (verdict: TypingVerdict, shift: Int) {
         guard !spans.isEmpty else { return (.allow, 0) }
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0, NSMaxRange(range) <= ns.length else {
+            return (.ignore, 0)
+        }
         let end = NSMaxRange(range)
         func isWhole(_ table: NSRange) -> Bool { range.length > 0 && range.location <= table.location && NSMaxRange(table) <= end }
 

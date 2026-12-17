@@ -51,7 +51,10 @@ final class TableCellEditor: NSTextView {
     func beginEditingCell() { window?.makeFirstResponder(self) }
 
     func placeCaret(at point: CGPoint) {
-        setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+        let index = characterIndexForInsertion(at: point)
+        guard index != NSNotFound else { return }
+        let clamped = min(max(0, index), (string as NSString).length)
+        setSelectedRange(NSRange(location: clamped, length: 0))
     }
 
     /// Only attributes: the characters are the cell's.
@@ -67,18 +70,23 @@ final class TableCellEditor: NSTextView {
 
     /// An edit from the menu. It goes in as typing does, and comes back through `textDidChange`.
     func applyCellEdit(_ edit: MarkdownEdits.Edit) {
+        let len = (string as NSString).length
+        guard edit.range.location != NSNotFound, edit.range.location >= 0, NSMaxRange(edit.range) <= len else { return }
         insertText(edit.replacement, replacementRange: edit.range)
-        setSelectedRange(edit.selection)
+        let newLen = (string as NSString).length
+        let loc = min(max(0, edit.selection.location), newLen)
+        setSelectedRange(NSRange(location: loc, length: min(max(0, edit.selection.length), newLen - loc)))
     }
 
     /// Going by what the caret touches: is it on the first line, or the last.
     func isCaretOnEdgeLine(top: Bool) -> Bool {
         let at = selectedRange()
-        guard at.length == 0 else { return false }
+        let len = string.utf16.count
+        guard at.location != NSNotFound, at.length == 0, at.location <= len else { return false }
         func lineTop(_ location: Int) -> CGFloat {
             firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: nil).midY
         }
-        return abs(lineTop(at.location) - lineTop(top ? 0 : string.utf16.count)) < 1
+        return abs(lineTop(at.location) - lineTop(top ? 0 : len)) < 1
     }
 
     func isCaretAtSide(left: Bool) -> Bool {
@@ -579,6 +587,7 @@ extension EditorTextView {
     }
 
     var noteSelection: NSRange { selectedRange() }
+    var isNoteComposing: Bool { hasMarkedText() }
     func setNoteSelection(_ range: NSRange) { setSelectedRange(range) }
     func willWriteTable() { breakUndoCoalescing() }
 

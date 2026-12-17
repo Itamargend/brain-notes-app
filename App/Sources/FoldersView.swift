@@ -55,6 +55,16 @@ struct FoldersView: View {
                 .accessibilityIdentifier("folder.new")
             }
             #if os(iOS)
+            if app.canPresentQuickSwitcher {
+                ToolbarItem(placement: .trailingAction) {
+                    Button {
+                        app.presentQuickSwitcher()
+                    } label: {
+                        Label("Quick Open…", systemImage: "sparkle.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("folders.quickOpen")
+                }
+            }
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {

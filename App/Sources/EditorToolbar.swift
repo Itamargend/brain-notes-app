@@ -22,6 +22,9 @@ final class EditorBridge {
     var isTableCellFocused = false
     var canUndo = false
     var canRedo = false
+    var hasFoldableHeadings = false
+    var hasCollapsedHeadings = false
+    var hasExpandedFoldableHeadings = false
 
     @ObservationIgnored var applyAction: ((EditorAction) -> Void)?
     @ObservationIgnored var applyHighlight: ((HighlightColor, Bool) -> Void)?
@@ -33,6 +36,9 @@ final class EditorBridge {
     @ObservationIgnored var undo: (() -> Void)?
     @ObservationIgnored var redo: (() -> Void)?
     @ObservationIgnored var presentFind: (() -> Void)?
+    @ObservationIgnored var expandAllSections: (() -> Void)?
+    @ObservationIgnored var collapseAllSections: (() -> Void)?
+    @ObservationIgnored var onQuickOpen: (() -> Void)?
     @ObservationIgnored var focusEditorAndApply: ((EditorAction?) -> Void)?
     @ObservationIgnored var onEditorFocused: (() -> Void)?
     @ObservationIgnored var onUndoStateChanged: (() -> Void)?
@@ -1675,6 +1681,14 @@ struct FormatCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Quick Open…") {
+                app.presentQuickSwitcher()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(!app.canPresentQuickSwitcher)
+        }
+
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") {
                 performUndo()
@@ -1687,6 +1701,27 @@ struct FormatCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
             .disabled(!canPerformRedo)
+        }
+
+        CommandGroup(after: .toolbar) {
+            Divider()
+            Button("Zoom In") {
+                app.zoomInEditor()
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canZoomInEditor)
+
+            Button("Zoom Out") {
+                app.zoomOutEditor()
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canZoomOutEditor)
+
+            Button("Actual Size") {
+                app.resetEditorZoom()
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canResetEditorZoom)
         }
 
         CommandMenu("Format") {

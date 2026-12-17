@@ -102,11 +102,15 @@ final class TableCellEditor: UITextView {
 
     /// An edit from the bar. It goes in as typing does, and comes back through `textViewDidChange`.
     func applyCellEdit(_ edit: MarkdownEdits.Edit) {
+        let len = ((text ?? "") as NSString).length
+        guard edit.range.location != NSNotFound, edit.range.location >= 0, NSMaxRange(edit.range) <= len else { return }
         guard let start = position(from: beginningOfDocument, offset: edit.range.location),
               let end = position(from: start, offset: edit.range.length),
               let range = textRange(from: start, to: end) else { return }
         replace(range, withText: edit.replacement)
-        selectedRange = edit.selection
+        let newLen = ((text ?? "") as NSString).length
+        let loc = min(max(0, edit.selection.location), newLen)
+        selectedRange = NSRange(location: loc, length: min(max(0, edit.selection.length), newLen - loc))
     }
 
     // MARK: keys
@@ -620,6 +624,7 @@ extension EditorTextView {
     }
 
     var noteSelection: NSRange { selectedRange }
+    var isNoteComposing: Bool { markedTextRange != nil }
     func setNoteSelection(_ range: NSRange) { selectedRange = range }
     func willWriteTable() {}
 

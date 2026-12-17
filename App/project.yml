@@ -38,8 +38,8 @@ targets:
       base:
         PRODUCT_NAME: BrainNotes
         PRODUCT_BUNDLE_IDENTIFIER: com.itamargendelman.brainnotes
-        MARKETING_VERSION: "1.3"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "1.5"
+        CURRENT_PROJECT_VERSION: "22"
         SWIFT_VERSION: "6.0"
         SWIFT_EMIT_LOC_STRINGS: YES
         TARGETED_DEVICE_FAMILY: "1"
@@ -58,6 +58,8 @@ targets:
         DEAD_CODE_STRIPPING: YES
         # The App Sandbox is on for Release. A sandboxed, ad-hoc signed Debug build cannot host the in-app
         # tests ("test runner hung before establishing connection"), so Debug runs unsandboxed.
+        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: BrainNotes.ios.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: BrainNotes.ios.entitlements
         CODE_SIGN_ENTITLEMENTS[config=Debug][sdk=macosx*]: BrainNotes.debug.entitlements
         # iPhone: Xcode's automatic signing with the team from Base.xcconfig (7V4A6JBG4R unless the optional
         # Signing.local.xcconfig overrides it).

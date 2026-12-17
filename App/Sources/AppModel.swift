@@ -1,10 +1,13 @@
 import BrainNotesKit
+import CoreSpotlight
 import Observation
 import SwiftUI
 import os
 
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 /// One line per onboarding step and transition, for finding where a sign-in got stuck. Never a token, a device code,
@@ -147,6 +150,11 @@ final class AppModel {
     /// This install has launched before. `UserDefaults` go when the app is deleted, Keychain items stay, so
     /// a launch without this key and without local data is a new install, and finds no sign-in (audit B2).
     static let installedKey = "bn.installed"
+    /// Device-local editor text zoom scale (`0.75...2.50`, default `1.0`). Independent between iPhone and Mac.
+    static let editorZoomKey = "bn.editorZoomScale"
+    static let minEditorZoomScale: CGFloat = 0.75
+    static let maxEditorZoomScale: CGFloat = 2.50
+    static let editorZoomStep: CGFloat = 0.10
 
     private enum AccessSessionMode: Equatable {
         /// Opened by itself right after a first sign-in (no confirm step), and again by Open GitHub while waiting.
@@ -191,6 +199,7 @@ final class AppModel {
     private(set) var isAwaitingInitialGitHubGrant = false
     private(set) var isSwitchingRepositories = false
     var isPresentingRepoPicker = false
+    var isPresentingQuickSwitcher = false
     private(set) var awaitingInstallAfterCreate = false
     private(set) var repoSelectionAutoSelect = false
     /// "Use a different account" was chosen: for the rest of this onboarding run the sign-in, access and create-notes
@@ -236,12 +245,43 @@ final class AppModel {
     var selectionAnchor: String?
     private(set) var activeEditorPath: String?
     private(set) var listPreferences = ListPreferences()
+    private var listPreferencesGeneration = 0
     /// Sign in again was requested while data stays browsable.
     var showSignIn = false
     /// Mirrors `BrainNotesApp`'s privacy cover state so modal sheets also cover note metadata/text when unfocused.
     var isPrivacyCovered = false
     /// This session is the sample notes the user chose. A `-BNDemoFixtures` launch is not, unless it says so.
     private(set) var sampleMode = false
+    /// Device-local editor typography zoom multiplier (`0.75...2.50`, default `1.0`).
+    private(set) var editorZoomScale: CGFloat = 1.0
+    /// At most one pending validated `brainnotes://page/<path>` or Universal Link waiting for launch/sync readiness.
+    private(set) var pendingPageDeepLink: NoteDeepLink?
+    /// One resolved backlink mention shown in the collapsible Linked Mentions footer.
+    struct BacklinkItem: Identifiable, Equatable, Sendable {
+        var id: String { "\(source)::\(link.range.lowerBound)" }
+        var source: String
+        var title: String
+        var folder: String
+        var link: WikiLink
+        var context: String
+    }
+
+    private var backlinkIndex = BacklinkIndex()
+    private(set) var backlinkRevision = 0
+    private var backlinkBuildTask: Task<Void, Never>?
+    private var backlinkIndexedSessionId: ObjectIdentifier?
+    private var spotlightTask: Task<Void, Never>?
+    private var spotlightTaskID = UUID()
+    private var spotlightIndexedRepoId: Int64?
+    private var pendingSpotlightRepoId: Int64?
+    /// Session-scoped collapsed heading keys per note path (cleared on session drop / repo issue).
+    private var noteFoldState: [PathKey: Set<String>] = [:]
+    /// Quiet, auto-dismissing bottom toast for deep-link feedback (e.g. missing note or copied link).
+    private(set) var deepLinkNotice: String?
+    private var waitingForSyncToResolveDeepLink = false
+    private var foregroundSyncInFlight = false
+    private var deepLinkNoticeTask: Task<Void, Never>?
+    private var lastHandledDeepLink: (url: URL, at: Date)?
 
     /// One reversible sidebar or note-list action for session-scoped Undo/Redo (`⌘Z` / `⇧⌘Z`).
     /// Cleared automatically in `dropSession()` so no deleted note data ever outlives a session.
@@ -309,6 +349,8 @@ final class AppModel {
         self.options = options
         self.sessions = sessions
         self.defaults = defaults ?? Self.launchDefaults(for: options)
+        let savedZoom = self.defaults.double(forKey: Self.editorZoomKey)
+        self.editorZoomScale = savedZoom > 0 ? Self.clampedEditorZoom(CGFloat(savedZoom)) : 1.0
         self.webSession = webSession ?? (options.demo || !sessions.usesSystemSideEffects ? .inert() : .system())
         self.usesSystemClipboard = !options.demo && sessions.usesSystemSideEffects
         if options.screen == "search" {
@@ -438,6 +480,8 @@ final class AppModel {
             || defaults.object(forKey: Self.sampleModeKey) != nil
         if Self.installCheck(launchedBefore: false, localDataExists: localData) == .clearTokens {
             sessions.clearTokens()
+            let indexer = sessions.spotlight
+            Task { await indexer.wipeAll() }
         }
         defaults.set(true, forKey: Self.installedKey)
     }
@@ -452,6 +496,7 @@ final class AppModel {
         await reloadLists()
         snapshot = await session.engine.snapshot
         phase = .ready
+        await tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
     }
 
     private func startLive() async {
@@ -480,14 +525,18 @@ final class AppModel {
                     phase = .failed(Self.repoSwitchWipeFailedMessage)
                     return
                 }
+                await cancelAndWipeSpotlight(repoId: nil)
             }
             startNetworkMonitor()
             guard acct.hasTokens else {
                 signedInUser = nil
+                clearPendingPageDeepLink()
+                await cancelAndWipeSpotlight(repoId: nil)
                 phase = .needsSignIn
                 return
             }
             guard let stored else {
+                clearPendingPageDeepLink()
                 await beginRepoSelection(autoSelectSinglePrivate: false)
                 return
             }
@@ -590,6 +639,8 @@ final class AppModel {
                 self.repoIssue = stored.hasVerifiedOwner
                     ? .accountCheckFailed(unauthorized: true)
                     : .unverifiedOwner(slug: stored.slug)
+                self.clearPendingPageDeepLink()
+                await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                 return
             } catch {
                 guard !Task.isCancelled, self.session === s else { return }
@@ -600,6 +651,7 @@ final class AppModel {
                 self.repoIssue = stored.hasVerifiedOwner
                     ? .accountCheckFailed(unauthorized: false)
                     : .unverifiedOwner(slug: stored.slug)
+                self.clearPendingPageDeepLink()
                 return
             }
 
@@ -610,6 +662,8 @@ final class AppModel {
                 await s.engine.stop()
                 self.clearLoadedNoteLists()
                 self.repoIssue = .accountMismatch(login: user.login)
+                self.clearPendingPageDeepLink()
+                await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                 return
             }
 
@@ -623,7 +677,13 @@ final class AppModel {
                 self.sessionOwnerVerifiedThisLaunch = true
                 self.repoIssue = nil
                 await self.reloadLists()
+                // Open immediately if the linked note is already in the local index; otherwise piggyback on the
+                // already-scheduled startup foreground sync below (never starting an extra fetch for a link).
+                await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: !activeSession.isUserPaused && self.isDeviceOnline)
                 await activeSession.engine.start()
+                guard !Task.isCancelled, self.session === activeSession else { return }
+                await self.reloadLists()
+                await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
                 if activeSession.hasUnsyncedEdits {
                     self.syncImmediatelyIfReady()
                 }
@@ -640,6 +700,7 @@ final class AppModel {
                     await self.reloadLists()
                 }
                 self.repoIssue = .notListed(slug: stored.slug)
+                self.clearPendingPageDeepLink()
             } catch SelectionVerificationError.publicRepo {
                 guard !Task.isCancelled, self.session === s else { return }
                 await s.engine.stop()
@@ -651,6 +712,7 @@ final class AppModel {
                     await self.reloadLists()
                 }
                 self.repoIssue = .publicRepo(slug: stored.slug)
+                self.clearPendingPageDeepLink()
             } catch SelectionVerificationError.truncated {
                 guard !Task.isCancelled, self.session === s else { return }
                 await s.engine.stop()
@@ -662,17 +724,23 @@ final class AppModel {
                     await self.reloadLists()
                 }
                 self.repoIssue = .truncated(slug: stored.slug)
+                self.clearPendingPageDeepLink()
             } catch {
                 guard !Task.isCancelled, self.session === s else { return }
                 if !stored.hasVerifiedOwner {
                     await s.engine.stop()
                     self.clearLoadedNoteLists()
                     self.repoIssue = .unverifiedOwner(slug: stored.slug)
+                    self.clearPendingPageDeepLink()
                 } else {
                     self.signedInUser = user
                     self.sessionOwnerVerifiedThisLaunch = true
                     await self.reloadLists()
+                    await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: !s.isUserPaused && self.isDeviceOnline)
                     await s.engine.start()
+                    guard !Task.isCancelled, self.session === s else { return }
+                    await self.reloadLists()
+                    await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
                     if s.hasUnsyncedEdits {
                         self.syncImmediatelyIfReady()
                     }
@@ -709,6 +777,13 @@ final class AppModel {
     }
 
     private func clearLoadedNoteLists() {
+        isPresentingQuickSwitcher = false
+        noteFoldState = [:]
+        backlinkBuildTask?.cancel()
+        backlinkBuildTask = nil
+        backlinkIndex = BacklinkIndex()
+        backlinkIndexedSessionId = nil
+        backlinkRevision += 1
         folders = []
         folderTree = []
         rootNotes = []
@@ -743,14 +818,18 @@ final class AppModel {
             // `-BNScreen sample` (or the older `ready`): the sample notes, open, as after Try with Sample Notes.
             sampleMode = true
             phase = .ready
+            await tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
         case nil:
             phase = .ready
             router?.applyDeepLink(options: options, attention: await s.store.openAttention())
+            await tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
         case .chooseNotes?:
             signedInUser = GitHubAccount(id: 1, login: "alex")
             discoveryState = .loaded(Self.demoDiscoveryResult)
+            clearPendingPageDeepLink()
             phase = .needsRepoSelection
         case _?:
+            clearPendingPageDeepLink()
             phase = .needsSignIn
         }
     }
@@ -782,6 +861,7 @@ final class AppModel {
         isAwaitingInitialGitHubGrant = false
         isSwitchingRepositories = false
         isPresentingRepoPicker = false
+        isPresentingQuickSwitcher = false
         activeAccessMode = nil
         activeAccessBaseline = nil
         initialGrantBaseline = nil
@@ -822,7 +902,20 @@ final class AppModel {
         macSearchQuery = ""
         expandedSidebarFolders = []
         listPreferences = ListPreferences()
+        listPreferencesGeneration += 1
         activePane = .sidebar
+        backlinkBuildTask?.cancel()
+        backlinkBuildTask = nil
+        backlinkIndex = BacklinkIndex()
+        backlinkIndexedSessionId = nil
+        backlinkRevision += 1
+        spotlightTask?.cancel()
+        spotlightTask = nil
+        spotlightTaskID = UUID()
+        spotlightIndexedRepoId = nil
+        noteFoldState = [:]
+        clearPendingPageDeepLink()
+        dismissDeepLinkNotice()
     }
 
     // MARK: sample notes
@@ -856,6 +949,7 @@ final class AppModel {
         }
         sampleMode = true
         phase = .ready
+        await tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
     }
 
     /// Connect GitHub from Settings: the sample notes, and anything typed in them, are deleted, then the
@@ -863,6 +957,7 @@ final class AppModel {
     func leaveSampleNotes() async {
         guard sampleMode else { return }
         let sample = session
+        let previousSpotlight = spotlightTask
         phase = .loading
         dropSession()
         sampleMode = false
@@ -878,6 +973,7 @@ final class AppModel {
         if let base = try? sessions.baseFolder() {
             try? LegacyBrainMigration.wipeFolderNoFollow(BrainSession.demoFolder(in: base))
         }
+        await cancelAndWipeSpotlight(repoId: nil, after: previousSpotlight)
         // Last: a kill before this point just reopens the sample notes, which starts clean.
         defaults.removeObject(forKey: Self.sampleModeKey)
         if options.demo {
@@ -904,6 +1000,7 @@ final class AppModel {
     }
 
     func beginRepoSelection(autoSelectSinglePrivate: Bool) async {
+        clearPendingPageDeepLink()
         repoSelectionAutoSelect = autoSelectSinglePrivate
         installPollTask?.cancel()
         installPollTask = nil
@@ -945,6 +1042,7 @@ final class AppModel {
                     await s.engine.stop()
                     self.clearLoadedNoteLists()
                     self.repoIssue = .accountMismatch(login: user.login)
+                    await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                     return
                 }
                 self.signedInUser = user
@@ -1159,6 +1257,7 @@ final class AppModel {
                             await s.engine.stop()
                             self.clearLoadedNoteLists()
                             self.repoIssue = .accountMismatch(login: user.login)
+                            await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                         }
                         return
                     }
@@ -1228,6 +1327,7 @@ final class AppModel {
                             await s.engine.stop()
                             self.clearLoadedNoteLists()
                             self.repoIssue = .accountMismatch(login: user.login)
+                            await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                         }
                         return
                     }
@@ -1368,6 +1468,7 @@ final class AppModel {
                         self.repoIssue = (s.selection?.hasVerifiedOwner == false)
                             ? .unverifiedOwner(slug: s.repo.slug)
                             : .accountCheckFailed(unauthorized: true)
+                        await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                     }
                 }
                 return
@@ -1396,6 +1497,7 @@ final class AppModel {
                     await s.engine.stop()
                     self.clearLoadedNoteLists()
                     self.repoIssue = .accountMismatch(login: user.login)
+                    await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                 }
                 return
             }
@@ -1531,6 +1633,7 @@ final class AppModel {
         discoveryTask = nil
         isSwitchingRepositories = false
         isPresentingRepoPicker = false
+        isPresentingQuickSwitcher = false
         awaitingInstallAfterCreate = false
         activeAccessMode = nil
         activeAccessBaseline = nil
@@ -1570,21 +1673,259 @@ final class AppModel {
         return true
     }
 
-    /// Optional custom URL scheme return (`brainnotes://setup`) accepted ONLY while an access/configure sheet is active,
-    /// and then only as a cue to recheck: it closes the browser and takes the same verified-grant path as a browser close.
-    /// Query items such as `installation_id` are untrusted and ignored; the signed-in user and installations are rechecked.
+    /// Handles incoming URLs from custom URL schemes (`brainnotes://setup`, `brainnotes://page/<path>`) and
+    /// zero-knowledge Universal Links (`https://brain-notes-app.vercel.app/open#<path>`).
+    ///
+    /// - `brainnotes://setup` is accepted ONLY while an access/configure sheet is active, and then only as a cue to recheck.
+    /// - Note deep links are validated strictly by `NoteDeepLink.parse` and open an already-synced note in the open repo
+    ///   (or hold a single pending link until launch/sync readiness, dropping it on onboarding or repo switch). They never trigger a
+    ///   GitHub fetch and never create, edit, or delete a note.
     func handleOpenURL(_ url: URL) {
-        guard isInstallSheetActive,
-              (isAwaitingInitialGitHubGrant || phase == .needsRepoSelection || isSwitchingRepositories || isPresentingRepoPicker),
-              Self.isValidSetupCallbackURL(url) else {
+        if isInstallSheetActive,
+           (isAwaitingInitialGitHubGrant || phase == .needsRepoSelection || isSwitchingRepositories || isPresentingRepoPicker),
+           Self.isValidSetupCallbackURL(url) {
+            completeAccessSession(callbackURL: url)
             return
         }
-        completeAccessSession(callbackURL: url)
+        enqueueNoteDeepLink(from: url)
+    }
+
+    /// Handles Apple Universal Links delivered via `NSUserActivityTypeBrowsingWeb` on iOS and macOS.
+    /// Accepts only `https://` URLs validated by `NoteDeepLink.parse` (never triggers `brainnotes://setup`).
+    func handleUserActivity(_ activity: NSUserActivity) {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = activity.webpageURL,
+              url.scheme?.lowercased() == NoteDeepLink.universalLinkScheme else {
+            return
+        }
+        pendingSpotlightRepoId = nil
+        enqueueNoteDeepLink(from: url)
+    }
+
+    /// Handles tapping a Brain Notes search result in macOS/iOS Spotlight (`CSSearchableItemActionType`).
+    /// Reuses the exact same owner-verification and launch-readiness gate as Universal Links.
+    func handleSpotlightActivity(_ activity: NSUserActivity) {
+        guard activity.activityType == CSSearchableItemActionType,
+              let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let parsed = SpotlightIdentifiers.parseItemIdentifier(id) else {
+            return
+        }
+        handleSpotlightItem(repoId: parsed.repoId, path: parsed.path)
+    }
+
+    func handleSpotlightItem(repoId: Int64, path: String) {
+        if sampleMode || session?.isDemo == true {
+            clearPendingPageDeepLink()
+            return
+        }
+        if showsOnboarding || showSignIn || isPresentingRepoPicker || isSwitchingRepositories || isInstallSheetActive || webSession.isPresenting {
+            clearPendingPageDeepLink()
+            return
+        }
+        if case .failed = phase {
+            clearPendingPageDeepLink()
+            return
+        }
+        if repoIssue != nil {
+            clearPendingPageDeepLink()
+            return
+        }
+        if let current = session, current.repo.repoId != repoId {
+            // Stale Spotlight item from another repository: ignore safely and remove that stale domain.
+            let indexer = sessions.spotlight
+            Task { await indexer.wipeRepo(repoId: repoId) }
+            return
+        }
+        guard let url = NoteDeepLink.url(forPath: path),
+              let link = NoteDeepLink.parse(url) else { return }
+        pendingSpotlightRepoId = repoId
+        pendingPageDeepLink = link
+        waitingForSyncToResolveDeepLink = false
+        Task { @MainActor [weak self] in
+            await self?.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: true)
+        }
+    }
+
+    var canPresentQuickSwitcher: Bool {
+        phase == .ready
+            && session != nil
+            && repoIssue == nil
+            && !isAwaitingOwnerVerificationAtLaunch
+            && !showSignIn
+            && !isPresentingRepoPicker
+            && !showsOnboarding
+    }
+
+    func presentQuickSwitcher() {
+        guard canPresentQuickSwitcher else { return }
+        isPresentingQuickSwitcher = true
+    }
+
+    func openNoteFromQuickSwitcher(path: String, router: Router) async {
+        isPresentingQuickSwitcher = false
+        guard canPresentQuickSwitcher,
+              PathPolicy.isVisible(path),
+              !FolderPlaceholder.isPlaceholder(path) else { return }
+        await openResolvedDeepLinkNote(path, router: router)
+    }
+
+    private func enqueueNoteDeepLink(from url: URL) {
+        guard let link = NoteDeepLink.parse(url) else { return }
+        let now = Date()
+        if let previous = lastHandledDeepLink,
+           previous.url == url,
+           now.timeIntervalSince(previous.at) < 0.5 {
+            return
+        }
+        lastHandledDeepLink = (url, now)
+        if showsOnboarding || showSignIn || isPresentingRepoPicker || isSwitchingRepositories || isInstallSheetActive || webSession.isPresenting {
+            clearPendingPageDeepLink()
+            return
+        }
+        if case .failed = phase {
+            clearPendingPageDeepLink()
+            return
+        }
+        if repoIssue != nil {
+            clearPendingPageDeepLink()
+            return
+        }
+        pendingSpotlightRepoId = nil
+        pendingPageDeepLink = link
+        waitingForSyncToResolveDeepLink = false
+        Task { @MainActor [weak self] in
+            await self?.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: true)
+        }
+    }
+
+    private var canConsumePageDeepLink: Bool {
+        guard phase == .ready,
+              let s = session,
+              router != nil,
+              repoIssue == nil,
+              !showSignIn,
+              !isPresentingRepoPicker,
+              !isSwitchingRepositories,
+              !isInstallSheetActive,
+              !webSession.isPresenting else {
+            return false
+        }
+        return s.isDemo || sessionOwnerVerifiedThisLaunch
+    }
+
+    func clearPendingPageDeepLink() {
+        pendingPageDeepLink = nil
+        pendingSpotlightRepoId = nil
+        waitingForSyncToResolveDeepLink = false
+        lastHandledDeepLink = nil
+    }
+
+    func dismissDeepLinkNotice() {
+        deepLinkNoticeTask?.cancel()
+        deepLinkNoticeTask = nil
+        deepLinkNotice = nil
+    }
+
+    private func showDeepLinkNotice(_ message: String) {
+        deepLinkNoticeTask?.cancel()
+        deepLinkNotice = message
+        deepLinkNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            self.deepLinkNotice = nil
+            self.deepLinkNoticeTask = nil
+        }
+    }
+
+    /// Resolves and opens `pendingPageDeepLink` when the app has a verified ready repo.
+    /// Never initiates a GitHub fetch; if an already-scheduled startup/foreground sync is running and the note is not
+    /// yet in the local index, waits for that sync to settle before showing the quiet not-found message.
+    private func tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: Bool) async {
+        guard let link = pendingPageDeepLink, canConsumePageDeepLink, let s = session, let router else { return }
+        if let expectedRepoId = pendingSpotlightRepoId, s.repo.repoId != expectedRepoId {
+            clearPendingPageDeepLink()
+            let indexer = sessions.spotlight
+            Task { await indexer.wipeRepo(repoId: expectedRepoId) }
+            return
+        }
+        let paths = await s.store.index.allPaths()
+        guard session === s, pendingPageDeepLink == link, canConsumePageDeepLink else { return }
+        if let resolved = link.resolve(in: paths) {
+            clearPendingPageDeepLink()
+            await openResolvedDeepLinkNote(resolved, router: router)
+            return
+        }
+        let syncAlreadyInFlight = !s.isDemo
+            && isDeviceOnline
+            && !isUserPaused
+            && (snapshot.state.isBusy || openVerifyTask != nil || foregroundSyncInFlight)
+        if allowWaitingForInFlightSync && syncAlreadyInFlight {
+            waitingForSyncToResolveDeepLink = true
+            return
+        }
+        clearPendingPageDeepLink()
+        showDeepLinkNotice(String(localized: "That note isn’t in this repo"))
+    }
+
+    private func openResolvedDeepLinkNote(_ resolvedPath: String, router: Router) async {
+        await openEditor?.saveNow(self)
+        let folder = SearchIndex.folder(of: resolvedPath)
+        let parentRoute: Route
+        if folder.isEmpty {
+            parentRoute = .rootNotes
+        } else if PathPolicy.isInbox(folder) {
+            parentRoute = .inbox
+        } else {
+            parentRoute = .folder(folder)
+        }
+
+        if router.usesStack {
+            if router.path.last != .note(resolvedPath) {
+                router.path = [parentRoute, .note(resolvedPath)]
+            }
+        } else {
+            macSearchQuery = ""
+            if !folder.isEmpty, !PathPolicy.isInbox(folder) {
+                let parts = folder.split(separator: "/").map(String.init)
+                var prefix = ""
+                for part in parts.dropLast() {
+                    prefix = prefix.isEmpty ? part : (prefix + "/" + part)
+                    expandedSidebarFolders.insert(prefix)
+                }
+            }
+            router.content = parentRoute
+            selectSingleNote(resolvedPath, router: router, fromDeepLink: true)
+            #if os(macOS)
+            if sessions.usesSystemSideEffects {
+                NSApp.activate()
+                if let win = NSApp.windows.first(where: { $0.isVisible || $0.isMiniaturized }) {
+                    if win.isMiniaturized { win.deminiaturize(nil) }
+                    win.makeKeyAndOrderFront(nil)
+                }
+            }
+            #endif
+        }
+    }
+
+    @discardableResult
+    func copyNoteLink(for path: String) -> URL? {
+        guard let url = NoteDeepLink.universalURL(forPath: path) else { return nil }
+        if usesSystemClipboard {
+            #if os(iOS)
+            UIPasteboard.general.string = url.absoluteString
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            #endif
+        }
+        showDeepLinkNotice(String(localized: "Link copied"))
+        return url
     }
 
     /// Selects a discovered private repository (single-flight), verifies it against `/user` and `/user/installations`
     /// BEFORE wiping any previously open session, persists the owner-bound selection, and starts sync.
     func selectRepository(_ repo: DiscoveredRepo, fromSettingsSwitch: Bool = false) async {
+        clearPendingPageDeepLink()
         guard !isSelectingRepository else { return }
         guard repo.isPrivate else {
             discoveryState = .failed(RepoTarget.localizedPublicRepoMessage)
@@ -1632,6 +1973,7 @@ final class AppModel {
                     await previous.engine.stop()
                     clearLoadedNoteLists()
                     repoIssue = .accountMismatch(login: fetched.login)
+                    await cancelAndWipeSpotlight(repoId: previous.repo.repoId)
                     return
                 }
                 signedInUser = fetched
@@ -1703,7 +2045,10 @@ final class AppModel {
             }
 
             await openEditor?.saveNow(self)
+            let previousRepoId = previous.repo.repoId
+            let previousSpotlight = spotlightTask
             dropSession()
+            await cancelAndWipeSpotlight(repoId: previousRepoId, after: previousSpotlight)
             do {
                 try await previous.wipeForRepoSwitch()
             } catch {
@@ -1746,6 +2091,7 @@ final class AppModel {
                 discoveryState = .failed(Self.repoSwitchWipeFailedMessage)
                 return
             }
+            await cancelAndWipeSpotlight(repoId: nil)
         }
 
         do {
@@ -1828,14 +2174,50 @@ final class AppModel {
                         default:
                             break
                         }
+                        if let issue = self.repoIssue {
+                            self.clearPendingPageDeepLink()
+                            let shouldWipeSpotlight: Bool
+                            switch issue {
+                            case .accountMismatch, .accountCheckFailed(unauthorized: true):
+                                shouldWipeSpotlight = true
+                            default:
+                                shouldWipeSpotlight = false
+                            }
+                            if shouldWipeSpotlight {
+                                let repoId = s.repo.repoId
+                                Task { @MainActor [weak self] in
+                                    await self?.cancelAndWipeSpotlight(repoId: repoId)
+                                }
+                            }
+                        }
+                    }
+                    if self.waitingForSyncToResolveDeepLink && !snap.state.isBusy {
+                        await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
                     }
                 case let .notesChanged(paths):
                     self.changedPaths = paths
                     self.changeTick += 1
                     await self.reloadLists()
+                    if !paths.isEmpty {
+                        await self.updateBacklinks(forPaths: paths, in: s)
+                        self.scheduleSpotlightUpdate(paths: paths, for: s)
+                    } else if self.listPreferences.spotlightIndexingEnabled {
+                        self.scheduleSpotlightFullReindex(for: s)
+                    }
+                    if self.pendingPageDeepLink != nil {
+                        await self.tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: true)
+                    }
                 case let .noteMoved(from, to):
                     self.moved = (from, to)
                     self.changeTick += 1
+                    self.moveFoldState(from: from, to: to)
+                    if PathPolicy.isVisible(to), !FolderPlaceholder.isPlaceholder(to) {
+                        self.backlinkIndex.move(from: from, to: to)
+                    } else {
+                        self.backlinkIndex.remove(path: from)
+                    }
+                    self.backlinkRevision += 1
+                    self.scheduleSpotlightMove(from: from, to: to, for: s)
                     if let editor = self.openEditor, let openPath = editor.path, sameBytes(openPath, from) {
                         editor.moved(to: to)
                         self.activeEditorPath = to
@@ -1879,6 +2261,7 @@ final class AppModel {
         let journal = s.store.journal
         let files = s.store.files
         let prefsStore = FileListPreferencesStore(store: s.store)
+        let prefsGenBefore = listPreferencesGeneration
         let (noteStatuses, emptyFolders, placeholderFolders, loadedPrefs) = await Task.detached {
             (journal.statuses(), files.emptyFolders(), store.activePlaceholderFolders(), prefsStore.load())
         }.value
@@ -1890,8 +2273,292 @@ final class AppModel {
         pinnedNotes = pinned
         inboxCount = paths.filter(PathPolicy.isInInbox).count
         statuses = noteStatuses
-        listPreferences = loadedPrefs
+        if listPreferencesGeneration == prefsGenBefore {
+            listPreferences = loadedPrefs
+        }
         revision += 1
+        syncBacklinksWithPaths(paths, in: s)
+        syncSpotlightIfNeeded(for: s)
+    }
+
+    // MARK: heading fold state
+
+    func collapsedHeadings(for path: String) -> Set<String> {
+        noteFoldState[PathKey(path)] ?? []
+    }
+
+    func setCollapsedHeadings(_ keys: Set<String>, for path: String) {
+        let key = PathKey(path)
+        if keys.isEmpty {
+            noteFoldState.removeValue(forKey: key)
+        } else {
+            noteFoldState[key] = keys
+        }
+    }
+
+    func moveFoldState(from oldPath: String, to newPath: String) {
+        let oldKey = PathKey(oldPath)
+        guard let existing = noteFoldState.removeValue(forKey: oldKey) else { return }
+        if PathPolicy.isVisible(newPath), !FolderPlaceholder.isPlaceholder(newPath) {
+            noteFoldState[PathKey(newPath)] = existing
+        }
+    }
+
+    private func rebaseFoldState(fromFolder oldFolder: String, toFolder newFolder: String) {
+        guard !sameBytes(oldFolder, newFolder), !noteFoldState.isEmpty else { return }
+        var updated: [PathKey: Set<String>] = [:]
+        for (key, value) in noteFoldState {
+            if PathPolicy.isInsideFolder(key.path, folder: oldFolder) {
+                let rebased = PathPolicy.rebasePath(key.path, from: oldFolder, to: newFolder)
+                updated[PathKey(rebased)] = value
+            } else {
+                updated[key] = value
+            }
+        }
+        noteFoldState = updated
+    }
+
+    // MARK: spotlight
+
+    private func canIndexSpotlight(for s: BrainSession) -> Bool {
+        session === s
+            && !s.isDemo
+            && !sampleMode
+            && sessionOwnerVerifiedThisLaunch
+            && repoIssue == nil
+            && listPreferences.spotlightIndexingEnabled
+    }
+
+    /// Cancels any in-flight Spotlight task, waits for it to finish, then wipes one repo domain or all indexed items.
+    private func cancelAndWipeSpotlight(repoId: Int64?, after externalPrevious: Task<Void, Never>? = nil) async {
+        let previous = externalPrevious ?? spotlightTask
+        previous?.cancel()
+        spotlightIndexedRepoId = nil
+        let indexer = sessions.spotlight
+        let taskID = UUID()
+        spotlightTaskID = taskID
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if self?.spotlightTaskID == taskID {
+                    self?.spotlightTask = nil
+                }
+            }
+            await previous?.value
+            if let repoId {
+                await indexer.wipeRepo(repoId: repoId)
+            } else {
+                await indexer.wipeAll()
+            }
+        }
+        spotlightTask = task
+        await task.value
+    }
+
+    func setSpotlightIndexingEnabled(_ enabled: Bool) {
+        updateListPreferences { $0.spotlightIndexingEnabled = enabled }
+        guard let s = session, !s.isDemo, !sampleMode else { return }
+        if enabled {
+            scheduleSpotlightFullReindex(for: s)
+        } else {
+            let repoId = s.repo.repoId
+            Task { @MainActor [weak self] in
+                await self?.cancelAndWipeSpotlight(repoId: repoId)
+            }
+        }
+    }
+
+    func waitForSpotlight() async {
+        await spotlightTask?.value
+    }
+
+    private func syncSpotlightIfNeeded(for s: BrainSession) {
+        guard canIndexSpotlight(for: s) else { return }
+        if spotlightIndexedRepoId != s.repo.repoId && spotlightTask == nil {
+            scheduleSpotlightFullReindex(for: s)
+        }
+    }
+
+    private func scheduleSpotlightFullReindex(for s: BrainSession) {
+        guard canIndexSpotlight(for: s) else { return }
+        let previous = spotlightTask
+        previous?.cancel()
+        let repoId = s.repo.repoId
+        let indexer = sessions.spotlight
+        let store = s.store
+        let taskID = UUID()
+        spotlightTaskID = taskID
+        spotlightTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.spotlightTaskID == taskID {
+                    self?.spotlightTask = nil
+                }
+            }
+            await previous?.value
+            guard !Task.isCancelled, let self, self.canIndexSpotlight(for: s) else { return }
+            let notes = await store.index.notes(inFolder: nil)
+            guard !Task.isCancelled, self.canIndexSpotlight(for: s) else { return }
+            await indexer.wipeRepo(repoId: repoId)
+            guard !Task.isCancelled, self.canIndexSpotlight(for: s) else { return }
+            await indexer.indexNotes(notes, repoId: repoId)
+            guard !Task.isCancelled, self.canIndexSpotlight(for: s) else { return }
+            self.spotlightIndexedRepoId = repoId
+        }
+    }
+
+    private func scheduleSpotlightUpdate(paths: [String], for s: BrainSession) {
+        guard canIndexSpotlight(for: s) else { return }
+        let unique = Self.uniquePaths(paths)
+        guard !unique.isEmpty else { return }
+        let repoId = s.repo.repoId
+        let indexer = sessions.spotlight
+        let store = s.store
+        let previous = spotlightTask
+        let taskID = UUID()
+        spotlightTaskID = taskID
+        spotlightTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.spotlightTaskID == taskID {
+                    self?.spotlightTask = nil
+                }
+            }
+            await previous?.value
+            guard !Task.isCancelled, let self, self.canIndexSpotlight(for: s) else { return }
+            var toIndex: [IndexedNote] = []
+            var toRemove: [String] = []
+            for path in unique {
+                if PathPolicy.isVisible(path), !FolderPlaceholder.isPlaceholder(path),
+                   let note = store.index.note(path: path),
+                   SpotlightIdentifiers.isEligibleForSpotlight(note) {
+                    toIndex.append(note)
+                } else {
+                    toRemove.append(path)
+                }
+            }
+            if !toRemove.isEmpty {
+                await indexer.removeNotes(paths: toRemove, repoId: repoId)
+            }
+            guard !Task.isCancelled, self.canIndexSpotlight(for: s) else { return }
+            if !toIndex.isEmpty {
+                await indexer.indexNotes(toIndex, repoId: repoId)
+            }
+        }
+    }
+
+    private func scheduleSpotlightMove(from: String, to: String, for s: BrainSession) {
+        guard canIndexSpotlight(for: s) else { return }
+        scheduleSpotlightUpdate(paths: [from, to], for: s)
+    }
+
+    // MARK: backlinks
+
+    private func syncBacklinksWithPaths(_ paths: [String], in s: BrainSession) {
+        let visiblePaths = paths.filter { PathPolicy.isVisible($0) && !FolderPlaceholder.isPlaceholder($0) }
+        let sessionId = ObjectIdentifier(s)
+        if backlinkIndexedSessionId != sessionId {
+            scheduleBacklinkRebuild(paths: visiblePaths, for: s)
+            return
+        }
+        let currentSet = Set(visiblePaths)
+        let existingSet = backlinkIndex.notes
+        var removedAny = false
+        for gone in existingSet where !currentSet.contains(gone) {
+            backlinkIndex.remove(path: gone)
+            removedAny = true
+        }
+        if removedAny {
+            backlinkRevision += 1
+        }
+        let added = visiblePaths.filter { !existingSet.contains($0) }
+        if !added.isEmpty {
+            let previous = backlinkBuildTask
+            backlinkBuildTask = Task { @MainActor [weak self] in
+                await previous?.value
+                guard !Task.isCancelled, let self, self.session === s else { return }
+                await self.updateBacklinks(forPaths: added, in: s)
+            }
+        }
+    }
+
+    private func scheduleBacklinkRebuild(paths: [String], for s: BrainSession) {
+        backlinkBuildTask?.cancel()
+        let store = s.store
+        let sessionId = ObjectIdentifier(s)
+        backlinkBuildTask = Task { @MainActor [weak self] in
+            let built = await Task.detached(priority: .utility) { () -> BacklinkIndex in
+                var index = BacklinkIndex()
+                for path in paths {
+                    if Task.isCancelled { return index }
+                    guard let text = try? store.read(path) else { continue }
+                    index.update(path: path, text: text)
+                }
+                return index
+            }.value
+            guard !Task.isCancelled, let self, self.session === s else { return }
+            self.backlinkIndex = built
+            self.backlinkIndexedSessionId = sessionId
+            self.backlinkRevision += 1
+            self.backlinkBuildTask = nil
+        }
+    }
+
+    func updateBacklinks(forPaths paths: [String], in s: BrainSession) async {
+        guard session === s, backlinkIndexedSessionId == ObjectIdentifier(s) else { return }
+        let store = s.store
+        let unique = Self.uniquePaths(paths)
+        let loaded = await Task.detached(priority: .utility) { () -> [(path: String, text: String?)] in
+            unique.map { path in
+                guard PathPolicy.isVisible(path), !FolderPlaceholder.isPlaceholder(path) else {
+                    return (path, nil)
+                }
+                return (path, try? store.read(path))
+            }
+        }.value
+        guard session === s, backlinkIndexedSessionId == ObjectIdentifier(s) else { return }
+        for entry in loaded {
+            if let text = entry.text {
+                backlinkIndex.update(path: entry.path, text: text)
+            } else {
+                backlinkIndex.remove(path: entry.path)
+            }
+        }
+        backlinkRevision += 1
+    }
+
+    /// Awaits any in-flight initial backlink index build (used by tests for deterministic verification).
+    func waitForBacklinks() async {
+        await backlinkBuildTask?.value
+    }
+
+    /// All visible notes containing a `[[wikilink]]` resolving to `path`.
+    func backlinks(for path: String) -> [BacklinkItem] {
+        guard let s = session else { return [] }
+        _ = backlinkRevision
+        let mentions = backlinkIndex.backlinks(to: path)
+        guard !mentions.isEmpty else { return [] }
+        return mentions.compactMap { mention in
+            guard PathPolicy.isVisible(mention.source), !FolderPlaceholder.isPlaceholder(mention.source) else { return nil }
+            let indexed = s.store.index.note(path: mention.source)
+            let title = indexed?.title ?? NoteText.title(of: "", path: mention.source)
+            let folder = indexed?.folder ?? SearchIndex.folder(of: mention.source)
+            return BacklinkItem(
+                source: mention.source,
+                title: title,
+                folder: folder,
+                link: mention.link,
+                context: mention.context
+            )
+        }
+    }
+
+    /// Opens a linked note from the Backlinks footer (pushes on iPhone so Back returns cleanly; updates list & detail on Mac).
+    func openLinkedNote(path: String, router: Router) async {
+        guard PathPolicy.isVisible(path), !FolderPlaceholder.isPlaceholder(path) else { return }
+        await openEditor?.saveNow(self)
+        if router.usesStack {
+            router.open(.note(path))
+        } else {
+            await openResolvedDeepLinkNote(path, router: router)
+        }
     }
 
     func updateListPreferences(_ change: (inout ListPreferences) -> Void) {
@@ -1899,8 +2566,40 @@ final class AppModel {
         change(&next)
         guard next != listPreferences else { return }
         listPreferences = next
+        listPreferencesGeneration += 1
         guard let s = session else { return }
         FileListPreferencesStore(store: s.store).save(next)
+    }
+
+    // MARK: editor zoom
+
+    static func clampedEditorZoom(_ scale: CGFloat) -> CGFloat {
+        guard scale.isFinite else { return 1.0 }
+        let clamped = min(maxEditorZoomScale, max(minEditorZoomScale, scale))
+        return (clamped * 100).rounded() / 100
+    }
+
+    var canZoomInEditor: Bool { editorZoomScale < Self.maxEditorZoomScale - 0.001 }
+    var canZoomOutEditor: Bool { editorZoomScale > Self.minEditorZoomScale + 0.001 }
+    var canResetEditorZoom: Bool { abs(editorZoomScale - 1.0) > 0.001 }
+
+    func setEditorZoomScale(_ scale: CGFloat) {
+        let next = Self.clampedEditorZoom(scale)
+        guard abs(next - editorZoomScale) >= 0.001 else { return }
+        editorZoomScale = next
+        defaults.set(Double(next), forKey: Self.editorZoomKey)
+    }
+
+    func zoomInEditor() {
+        setEditorZoomScale(editorZoomScale + Self.editorZoomStep)
+    }
+
+    func zoomOutEditor() {
+        setEditorZoomScale(editorZoomScale - Self.editorZoomStep)
+    }
+
+    func resetEditorZoom() {
+        setEditorZoomScale(1.0)
     }
 
     func status(of path: String) -> NoteSyncStatus { statuses[PathKey(path)] ?? .synced }
@@ -1998,9 +2697,14 @@ final class AppModel {
             }
             if repoIssue == nil {
                 if s.isDemo || sessionOwnerVerifiedThisLaunch {
+                    foregroundSyncInFlight = !s.isDemo
                     Task {
                         await s.engine.start()
                         await reloadLists()
+                        if self.session === s {
+                            foregroundSyncInFlight = false
+                            await tryOpenPendingPageDeepLink(allowWaitingForInFlightSync: false)
+                        }
                     }
                 } else if openVerifyTask == nil, let stored = s.selection, let acct = account {
                     launchRepairAndVerify(session: s, stored: stored, account: acct)
@@ -2199,7 +2903,8 @@ final class AppModel {
             selectedNotePaths = selectedNotePaths.filter { p in
                 !targetPaths.contains(where: { PathPolicy.sameLocation($0, p) })
             }
-            await noteSaved()
+            for p in targetPaths { noteFoldState.removeValue(forKey: PathKey(p)) }
+            await noteSaved(changedPaths: targetPaths)
             syncImmediatelyIfReady()
             actionUndoStack.append(.delete(snapshots: snapshots, placeholders: placeholders))
         case let .pin(previousStates, newPinned):
@@ -2237,7 +2942,7 @@ final class AppModel {
                 log.error("undo placeholder restore failed")
             }
         }
-        await noteSaved()
+        await noteSaved(changedPaths: snapshots.map(\.path))
         syncImmediatelyIfReady()
     }
 
@@ -2261,7 +2966,10 @@ final class AppModel {
         selectionAnchor = nil
     }
 
-    func selectSingleNote(_ path: String, router: Router) {
+    func selectSingleNote(_ path: String, router: Router, fromDeepLink: Bool = false) {
+        if !fromDeepLink {
+            clearPendingPageDeepLink()
+        }
         selectedNotePaths = [path]
         selectionAnchor = path
         activePane = .list
@@ -2327,11 +3035,23 @@ final class AppModel {
 
     // MARK: actions
 
-    func noteSaved() async {
+    func noteSaved(savedPath: String? = nil, changedPaths: [String] = []) async {
         activeEditorPath = openEditor?.path
         guard let s = session else { return }
         await s.engine.noteSaved()
         await reloadLists()
+        var paths = changedPaths
+        if let savedPath {
+            paths.append(savedPath)
+        }
+        if paths.isEmpty, let active = activeEditorPath {
+            paths.append(active)
+        }
+        let unique = Self.uniquePaths(paths)
+        if !unique.isEmpty {
+            await updateBacklinks(forPaths: unique, in: s)
+            scheduleSpotlightUpdate(paths: unique, for: s)
+        }
     }
 
     func isPinned(_ path: String) -> Bool {
@@ -2369,7 +3089,7 @@ final class AppModel {
         if previousStates.contains(where: { $0.wasPinned != pinned }) {
             recordAction(.pin(previousStates: previousStates, newPinned: pinned))
         }
-        await noteSaved()
+        await noteSaved(changedPaths: unique)
         syncImmediatelyIfReady()
     }
 
@@ -2387,7 +3107,7 @@ final class AppModel {
             return out
         }.value
         if !created.isEmpty {
-            await noteSaved()
+            await noteSaved(changedPaths: created)
             syncImmediatelyIfReady()
         }
         return created
@@ -2427,13 +3147,14 @@ final class AppModel {
         for pair in pairs where !sameBytes(pair.from, pair.to) {
             didChange = true
             changedPairs.append(MovePairRecord(from: pair.from, to: pair.to))
+            moveFoldState(from: pair.from, to: pair.to)
             moved = pair
             changeTick += 1
             updateRoutesAfterNoteMove(from: pair.from, to: pair.to, destinationFolder: cleanDest)
         }
         if didChange {
             recordAction(.move(pairs: changedPairs))
-            await noteSaved()
+            await noteSaved(changedPaths: changedPairs.flatMap { [$0.from, $0.to] })
             syncImmediatelyIfReady()
         }
         return pairs.map(\.to)
@@ -2503,6 +3224,7 @@ final class AppModel {
     func renameFolder(path folder: String, to newName: String) async -> Result<String, NoteStore.FolderProblem> {
         await openEditor?.saveNow(self)
         guard let s = session else { return .failure(.notAllowed) }
+        let beforePaths = await notePaths(underFolder: folder)
         let localResult: Result<String, NoteStore.FolderProblem> = await Task.detached {
             do {
                 let renamed = try s.store.renameFolderLocally(folder, to: newName)
@@ -2517,9 +3239,11 @@ final class AppModel {
         if case let .success(renamed) = localResult {
             if !sameBytes(folder, renamed) {
                 recordAction(.renameFolder(from: folder, to: renamed))
+                rebaseFoldState(fromFolder: folder, toFolder: renamed)
             }
             updateRoutesAfterFolderRelocation(from: folder, to: renamed)
-            await noteSaved()
+            let afterPaths = await notePaths(underFolder: renamed)
+            await noteSaved(changedPaths: beforePaths + afterPaths)
             syncImmediatelyIfReady()
         }
         return localResult
@@ -2529,6 +3253,7 @@ final class AppModel {
         await openEditor?.saveNow(self)
         guard let s = session else { return .failure(.notAllowed) }
         let cleanParent = parent.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let beforePaths = await notePaths(underFolder: folder)
         let result: Result<String, NoteStore.FolderProblem> = await Task.detached {
             do {
                 let relocated = try s.store.moveFolderLocally(folder, into: cleanParent)
@@ -2541,8 +3266,10 @@ final class AppModel {
             }
         }.value
         if case let .success(relocated) = result {
+            rebaseFoldState(fromFolder: folder, toFolder: relocated)
             updateRoutesAfterFolderRelocation(from: folder, to: relocated)
-            await noteSaved()
+            let afterPaths = await notePaths(underFolder: relocated)
+            await noteSaved(changedPaths: beforePaths + afterPaths)
             syncImmediatelyIfReady()
         }
         return result
@@ -2635,7 +3362,8 @@ final class AppModel {
         } catch {
             log.error("delete failed")
         }
-        await noteSaved()
+        noteFoldState.removeValue(forKey: PathKey(path))
+        await noteSaved(changedPaths: [path])
         syncImmediatelyIfReady()
     }
 
@@ -2697,8 +3425,9 @@ final class AppModel {
             } catch {
                 log.error("delete failed")
             }
+            noteFoldState.removeValue(forKey: PathKey(snap.path))
         }
-        await noteSaved()
+        await noteSaved(changedPaths: snaps.map(\.path))
         // Ended during the deletes: its `dropSession` already cleared the snapshots, and no Undo appears.
         guard session === s else { return }
         recordAction(.delete(snapshots: snaps, placeholders: []))
@@ -2774,8 +3503,9 @@ final class AppModel {
             } catch {
                 log.error("delete failed")
             }
+            noteFoldState.removeValue(forKey: PathKey(snap.path))
         }
-        await noteSaved()
+        await noteSaved(changedPaths: snaps.map(\.path))
         guard session === s else { return }
         recordAction(.delete(snapshots: snaps, placeholders: blackHoleDeletedPlaceholders))
         blackHole = .undo(count: snaps.count)
@@ -2846,6 +3576,11 @@ final class AppModel {
         await s.engine.noteSaved()
         await s.engine.refresh()
         await reloadLists()
+        let affected = [item.path, item.copyPath].compactMap { $0 }
+        if !affected.isEmpty, session === s {
+            await updateBacklinks(forPaths: affected, in: s)
+            scheduleSpotlightUpdate(paths: affected, for: s)
+        }
         if s.isDemo || (sessionOwnerVerifiedThisLaunch && repoIssue == nil) {
             await s.engine.sync(.background)
         }
@@ -2855,6 +3590,9 @@ final class AppModel {
         guard let s = session, s.isDemo || (sessionOwnerVerifiedThisLaunch && repoIssue == nil) else { return }
         await s.engine.freshSync()
         await reloadLists()
+        if session === s, listPreferences.spotlightIndexingEnabled {
+            scheduleSpotlightFullReindex(for: s)
+        }
     }
 
     /// The Settings switch: its state changes in the same frame as the tap (no flick back while the engine is told),
@@ -2913,6 +3651,7 @@ final class AppModel {
                 self.repoIssue = selection.hasVerifiedOwner
                     ? .accountCheckFailed(unauthorized: true)
                     : .unverifiedOwner(slug: selection.slug)
+                await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                 return
             } catch {
                 guard !Task.isCancelled, self.session === s else { return }
@@ -2933,6 +3672,7 @@ final class AppModel {
                 await s.engine.stop()
                 self.clearLoadedNoteLists()
                 self.repoIssue = .accountMismatch(login: user.login)
+                await self.cancelAndWipeSpotlight(repoId: s.repo.repoId)
                 return
             }
 
@@ -3149,6 +3889,7 @@ final class AppModel {
             phase = .failed(Self.repoSwitchWipeFailedMessage)
             return .refused(Self.repoSwitchWipeFailedMessage, differentAccount: false)
         }
+        await cancelAndWipeSpotlight(repoId: nil)
         guard firstRun == firstSignInGeneration else { return .cancelled }
 
         reSignInError = nil
@@ -3337,6 +4078,7 @@ final class AppModel {
     /// on demand from inside the sheet. Local notes are wiped only inside `selectRepository` after a different
     /// private repository is confirmed and verified.
     func changeNotesRepository() async {
+        clearPendingPageDeepLink()
         guard let s = session else { return }
         if s.isDemo {
             await leaveSampleNotes()
@@ -3369,7 +4111,9 @@ final class AppModel {
         awaitingAccessReturn = false
         lastKnownInstallations = nil
         onboardingLog.info("signed out and wiped")
+        let previousSpotlight = spotlightTask
         dropSession()
+        await cancelAndWipeSpotlight(repoId: nil, after: previousSpotlight)
         // Back to Connect, not Welcome, also for someone who signed in before these screens existed.
         defaults.set(true, forKey: Self.onboardedKey)
         do {
@@ -3417,6 +4161,7 @@ struct SessionFactory {
     var clearTokens: () -> Void
     var installPollInterval: Duration = .seconds(3)
     var usesSystemSideEffects = false
+    var spotlight: any SpotlightIndexing = NoOpSpotlightIndexer()
 
     static let standard = SessionFactory(
         baseFolder: {
@@ -3458,7 +4203,8 @@ struct SessionFactory {
             KeychainTokenStore().clear()
         },
         installPollInterval: .seconds(3),
-        usesSystemSideEffects: true)
+        usesSystemSideEffects: true,
+        spotlight: SystemSpotlightIndexer())
 
     private static var deviceLabel: String {
         #if os(iOS)

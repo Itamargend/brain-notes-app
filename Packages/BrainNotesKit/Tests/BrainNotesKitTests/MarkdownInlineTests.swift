@@ -669,4 +669,29 @@ private struct RepeatableGenerator: RandomNumberGenerator {
         #expect(linkWithOpenParen == "[Draft 1](notes/draft%20%281.md)")
         #expect(MarkdownInline.line(linkWithOpenParen).spans.count == 1)
     }
+
+    @Test func emptyInlineDelimiterPairsAreHiddenWithoutCreatingSpans() {
+        func lineMarks(_ s: String) -> [String] {
+            let ns = s as NSString
+            return MarkdownInline.line(s).marks.map { ns.substring(with: $0) }
+        }
+        // `spans("****")` stays empty, while `emptyMarks` / `marks` hides leftover empty pairs instead of leaking raw syntax.
+        #expect(MarkdownInline.line("****").spans.isEmpty)
+        #expect(lineMarks("****") == ["****"])
+        #expect(MarkdownInline.plainText("****") == "")
+
+        let indentedLine = "   2. ****The 14-day plan"
+        #expect(MarkdownInline.line(indentedLine).spans.isEmpty)
+        #expect(lineMarks(indentedLine).contains("****"))
+        #expect(MarkdownInline.plainText(indentedLine) == "2. The 14-day plan")
+
+        #expect(lineMarks("~~~~") == ["~~~~"])
+        #expect(lineMarks("====") == ["===="])
+        #expect(lineMarks("<u></u>") == ["<u></u>"])
+        #expect(lineMarks("<mark></mark>") == ["<mark></mark>"])
+        #expect(lineMarks("<mark data-color=\"amber\"></mark>") == ["<mark data-color=\"amber\"></mark>"])
+        // Code spans stay opaque.
+        #expect(MarkdownInline.line("`****`").spans.count == 1)
+        #expect(lineMarks("`****`") == ["`", "`"])
+    }
 }

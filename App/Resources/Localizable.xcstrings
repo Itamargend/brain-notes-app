@@ -133,6 +133,58 @@
         }
       }
     },
+    "%lld Linked Mentions": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Linked Mention"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Linked Mentions"
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld אזכור מקושר"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld אזכורים מקושרים"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld אזכורים מקושרים"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld אזכורים מקושרים"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld Notes": {
       "localizations": {
         "en": {
@@ -282,6 +334,58 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "נבחרו %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld matches": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld match"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld matches"
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "תוצאה %lld"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld תוצאות"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld תוצאות"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld תוצאות"
                 }
               }
             }
@@ -497,6 +601,22 @@
         }
       }
     },
+    "1 Linked Mention": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Linked Mention"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אזכור מקושר אחד"
+          }
+        }
+      }
+    },
     "1. Numbered List": {
       "localizations": {
         "en": {
@@ -589,6 +709,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "פעולות עבור %@"
+          }
+        }
+      }
+    },
+    "Actual Size": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual Size"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "גודל רגיל"
           }
         }
       }
@@ -877,6 +1013,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מטשטש את Brain Notes בעת מעבר ליישום אחר (שימושי בעת שיתוף מסך)."
+          }
+        }
+      }
+    },
+    "Blurs Brain Notes when you switch to another app. Spotlight indexing stays on this device and clears automatically when you sign out or switch repos.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blurs Brain Notes when you switch to another app. Spotlight indexing stays on this device and clears automatically when you sign out or switch repos."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מטשטש את Brain Notes כשעוברים לאפליקציה אחרת. אינדוקס Spotlight נשאר רק במכשיר זה ונמחק אוטומטית ביציאה או בהחלפת Repo."
           }
         }
       }
@@ -1457,6 +1609,22 @@
         }
       }
     },
+    "Clear search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear search"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ניקוי החיפוש"
+          }
+        }
+      }
+    },
     "Clear selected note": {
       "localizations": {
         "en": {
@@ -1533,6 +1701,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "כיווץ %@"
+          }
+        }
+      }
+    },
+    "Collapse All Sections": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse All Sections"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כיווץ כל המקטעים"
           }
         }
       }
@@ -1661,6 +1845,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "הועתק"
+          }
+        }
+      }
+    },
+    "Copy Note Link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Note Link"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העתקת קישור לפתק"
           }
         }
       }
@@ -2629,6 +2829,22 @@
         }
       }
     },
+    "Expand All Sections": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand All Sections"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הרחבת כל המקטעים"
+          }
+        }
+      }
+    },
     "Export Markdown (.md)…": {
       "localizations": {
         "en": {
@@ -2657,6 +2873,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "חיפוש בפתק"
+          }
+        }
+      }
+    },
+    "Find your notes from Spotlight search. Indexed locally on this device and cleared automatically when you sign out or switch repos.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find your notes from Spotlight search. Indexed locally on this device and cleared automatically when you sign out or switch repos."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אפשר למצוא פתקים ישירות מחיפוש Spotlight. האינדוקס נשמר מקומית בלבד במכשיר זה ונמחק אוטומטית ביציאה או בהחלפת Repo."
           }
         }
       }
@@ -3205,6 +3437,22 @@
         }
       }
     },
+    "Jump to any note…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to any note…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מעבר מהיר לכל פתק…"
+          }
+        }
+      }
+    },
     "Keep both": {
       "localizations": {
         "en": {
@@ -3297,6 +3545,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "קישור אל"
+          }
+        }
+      }
+    },
+    "Link copied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link copied"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הקישור הועתק"
           }
         }
       }
@@ -3849,6 +4113,22 @@
         }
       }
     },
+    "No matching notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching notes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין פתקים תואמים"
+          }
+        }
+      }
+    },
     "No note selected": {
       "localizations": {
         "en": {
@@ -3877,6 +4157,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "אין פתקים"
+          }
+        }
+      }
+    },
+    "No notes yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No notes yet"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין עדיין פתקים"
           }
         }
       }
@@ -4781,6 +5077,38 @@
         }
       }
     },
+    "Quick Open…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Open…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתיחה מהירה…"
+          }
+        }
+      }
+    },
+    "Recent notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent notes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתקים אחרונים"
+          }
+        }
+      }
+    },
     "Redo": {
       "localizations": {
         "en": {
@@ -5209,6 +5537,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "שיתוף הפתק"
+          }
+        }
+      }
+    },
+    "Show notes in Spotlight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show notes in Spotlight"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הצגת פתקים ב-Spotlight"
           }
         }
       }
@@ -6037,6 +6381,22 @@
         }
       }
     },
+    "Text Size": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text Size"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "גודל טקסט"
+          }
+        }
+      }
+    },
     "Text Style": {
       "localizations": {
         "en": {
@@ -6065,6 +6425,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "לא ניתן לסנכרן שם זה ל-GitHub. שמות אינם יכולים להתחיל בנקודה או בקו תחתון, להסתיים ב-⁦.md⁩ או להיות private."
+          }
+        }
+      }
+    },
+    "That note isn’t in this repo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That note isn’t in this repo"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק הזה אינו נמצא ב-Repo הזה"
           }
         }
       }
@@ -7253,6 +7629,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "ת׳ עד א׳"
+          }
+        }
+      }
+    },
+    "Zoom In": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom In"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הגדלה"
+          }
+        }
+      }
+    },
+    "Zoom Out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Out"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הקטנה"
           }
         }
       }

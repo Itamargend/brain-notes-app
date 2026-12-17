@@ -1485,6 +1485,61 @@ import Testing
         }
     }
 
+    @Test func deletingAndDroppingIndentedListItemsNeverLeaksEmptyBoldMarks() {
+        // Backspace deleting the only character inside `**a**` removes the hidden delimiters instead of leaving `****`.
+        let singleDel = MarkdownEdits.typing("", replacing: NSRange(location: 2, length: 1), in: "**a**")
+        #expect(singleDel?.applied(to: "**a**") == "")
+        #expect(singleDel?.selection == NSRange(location: 0, length: 0))
+
+        // Selecting all bold text and deleting/cutting removes `**...**` cleanly.
+        let multiDel = MarkdownEdits.typing("", replacing: NSRange(location: 5, length: 5), in: "1. **hello**")
+        #expect(multiDel?.applied(to: "1. **hello**") == "1. ")
+        #expect(multiDel?.selection == NSRange(location: 3, length: 0))
+
+        // Return on an indented list item containing only empty `****` outdents cleanly and strips `****`.
+        expectReturn("1. Parent\n   1. **‸**", "1. Parent\n2. ‸")
+        expectReturn("1. Parent\n   1. ****‸", "1. Parent\n2. ‸")
+        expectReturn("- Parent\n  - **‸**", "- Parent\n- ‸")
+
+        // Return with caret inside `**‸**` before text strips `****` instead of splitting into stray `**`.
+        expectReturn("1. Parent\n   1. **‸**The plan", "1. Parent\n   1. \n   2. ‸The plan")
+
+        // Pressing Return while all content of a bold span is selected cleans up the wrapper too.
+        expectReturn("**‸hello‸**", "\n‸")
+    }
+
+    @Test func crashGuardsForIndentedListReturnMoveLinesAndNestedHighlights() {
+        // C1: Return on a blank indented list item that has a deeper nested child underneath must not crash.
+        let nestedList = "- parent\n  - \n    - child"
+        let blankItemCaret = NSRange(location: ("- parent\n  - " as NSString).length, length: 0)
+        if let retEdit = MarkdownEdits.typing("\n", replacing: blankItemCaret, in: nestedList) {
+            let after = retEdit.applied(to: nestedList)
+            #expect(NSMaxRange(retEdit.selection) <= (after as NSString).length)
+        }
+
+        // C2: Moving a line down over an EOF line without a trailing newline while the selection includes `\n` must clamp selection.
+        let twoLines = "alpha\nbeta"
+        let fullFirstLine = NSRange(location: 0, length: ("alpha\n" as NSString).length)
+        let movedDown = MarkdownEdits.moveLines(in: twoLines, selection: fullFirstLine, up: false)
+        let movedText = movedDown.applied(to: twoLines)
+        #expect(movedText == "beta\nalpha")
+        #expect(movedDown.selection.location >= 0)
+        #expect(NSMaxRange(movedDown.selection) <= (movedText as NSString).length)
+
+        // C3: Switching highlight color across nested highlight markup spanning multiple paragraphs must not crash.
+        let nestedHighlight = "==outer <mark data-bn-hl=\"pink\">inner</mark>==\nsecond line"
+        let fullSel = NSRange(location: 0, length: (nestedHighlight as NSString).length)
+        let switched = MarkdownEdits.toggleHighlight(color: .mint, in: nestedHighlight, selection: fullSel, switchColorOnly: true)
+        let switchedText = switched.applied(to: nestedHighlight)
+        #expect(NSMaxRange(switched.selection) <= (switchedText as NSString).length)
+
+        // NSNotFound selection never crashes any edit helper.
+        let badSel = NSRange(location: NSNotFound, length: 0)
+        let clampedEdit = MarkdownEdits.toggleHighlight(color: .purple, in: "hello", selection: badSel)
+        let clampedText = clampedEdit.applied(to: "hello")
+        #expect(clampedEdit.selection.location >= 0 && NSMaxRange(clampedEdit.selection) <= (clampedText as NSString).length)
+    }
+
     private func isBetweenCharacters(_ offset: Int, in text: String) -> Bool {
         let index = String.Index(utf16Offset: offset, in: text)
         return text.indices.contains(index) || index == text.endIndex

@@ -241,14 +241,20 @@ struct MarkdownTextView: UIViewRepresentable {
     var onDidApplyStartAction: () -> Void = {}
     var bridge: EditorBridge? = nil
     var autofocus: Bool = true
+    var zoomScale: CGFloat = 1.0
+    var onZoomChange: ((CGFloat) -> Void)? = nil
+    var initialCollapsedHeadings: Set<String> = []
+    var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
     let onEdit: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onEdit: onEdit, bridge: bridge) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange)
+    }
 
     func makeUIView(context: Context) -> EditorContainerView {
         let view = EditorTextView(usingTextLayoutManager: true)
         view.delegate = context.coordinator
-        view.typingAttributes = MarkdownStyler.typing
+        view.typingAttributes = MarkdownStyler.typing(scale: zoomScale)
         view.adjustsFontForContentSizeCategory = true
         view.smartQuotesType = .no
         view.smartDashesType = .no
@@ -266,7 +272,7 @@ struct MarkdownTextView: UIViewRepresentable {
         if text == "# " {
             view.selectedRange = NSRange(location: 2, length: 0)
         }
-        context.coordinator.attach(to: view)
+        context.coordinator.attach(to: view, zoomScale: zoomScale, initialCollapsedHeadings: initialCollapsedHeadings)
         view.inputAccessoryView = EditorKeyboardBar(textView: view, coordinator: context.coordinator)
         context.coordinator.revision = externalRevision
         let startCell = startCell
@@ -291,8 +297,11 @@ struct MarkdownTextView: UIViewRepresentable {
     func updateUIView(_ container: EditorContainerView, context: Context) {
         let view = container.textView
         context.coordinator.onEdit = onEdit
+        context.coordinator.onZoomChange = onZoomChange
+        context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         context.coordinator.bridge = bridge
         context.coordinator.bindBridge(to: view)
+        context.coordinator.setZoomScale(zoomScale, in: view)
         guard context.coordinator.revision != externalRevision else { return }
         context.coordinator.revision = externalRevision
         let selection = view.selectedRange
@@ -309,6 +318,8 @@ struct MarkdownTextView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var onEdit: (String) -> Void
+        var onZoomChange: ((CGFloat) -> Void)?
+        var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
         weak var bridge: EditorBridge?
         var revision = 0
         private(set) var preview: LivePreview?
@@ -325,9 +336,11 @@ struct MarkdownTextView: UIViewRepresentable {
         private var applyingEdit = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil) {
             self.onEdit = onEdit
             self.bridge = bridge
+            self.onZoomChange = onZoomChange
+            self.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         }
 
         deinit {
@@ -367,13 +380,31 @@ struct MarkdownTextView: UIViewRepresentable {
             tables?.fontsChanged()
         }
 
+        func setZoomScale(_ scale: CGFloat, in view: UITextView) {
+            guard view.markedTextRange == nil, let preview else { return }
+            let clamped = AppModel.clampedEditorZoom(scale)
+            guard abs(clamped - preview.context.zoomScale) >= 0.001 else { return }
+            preview.setZoomScale(clamped)
+            view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
+            tables?.fontsChanged()
+        }
+
+        func applyInteractiveZoom(_ scale: CGFloat, in view: UITextView) {
+            let clamped = AppModel.clampedEditorZoom(scale)
+            setZoomScale(clamped, in: view)
+            onZoomChange?(clamped)
+        }
+
         func reloaded(_ view: UITextView) {
             guard let preview else { return }
             let focus = tables?.focusBeforeReload()
+            let savedCollapsed = preview.collapsedHeadingKeys()
             preview.reload(selection: view.selectedRange, focused: view.isFirstResponder)
+            preview.restoreCollapsedHeadingKeys(savedCollapsed, avoiding: view.selectedRange)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.tablesReloaded(from: focus)
             settleSelection(of: view)
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
 
         /// The selection can't rest in a table's hidden text.
@@ -381,9 +412,9 @@ struct MarkdownTextView: UIViewRepresentable {
             if let moved = tables?.settleSelection(view.selectedRange, isFirstResponder: view.isFirstResponder) { view.selectedRange = moved }
         }
 
-        func attach(to view: EditorTextView) {
+        func attach(to view: EditorTextView, zoomScale: CGFloat = 1.0, initialCollapsedHeadings: Set<String> = []) {
             view.coordinator = self
-            let preview = LivePreview(storage: view.textStorage, layoutManager: view.textLayoutManager, hidesMarks: !UIAccessibility.isVoiceOverRunning)
+            let preview = LivePreview(storage: view.textStorage, layoutManager: view.textLayoutManager, hidesMarks: !UIAccessibility.isVoiceOverRunning, zoomScale: zoomScale)
             self.preview = preview
             let tables = TableOverlay(textView: view, preview: preview)
             tables.focusChanged = { [weak self, weak view] in
@@ -396,10 +427,18 @@ struct MarkdownTextView: UIViewRepresentable {
                 self.textViewDidChange(view)
             }
             preview.reload(selection: view.selectedRange, focused: view.isFirstResponder)
+            preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange)
             tables.tablesChanged()
             settleSelection(of: view)
-            voiceOverObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main) { [weak preview] _ in
-                MainActor.assumeIsolated { preview?.setHidesMarks(!UIAccessibility.isVoiceOverRunning) }
+            voiceOverObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main) { [weak self, weak preview, weak view] _ in
+                MainActor.assumeIsolated {
+                    preview?.setHidesMarks(!UIAccessibility.isVoiceOverRunning)
+                    if let self, let view {
+                        if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
+                        self.tables?.layoutGrids()
+                        self.syncBridge(for: view)
+                    }
+                }
             }
             textSizeObservers = [UIContentSizeCategory.didChangeNotification, UIAccessibility.boldTextStatusDidChangeNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak view] _ in
@@ -494,6 +533,14 @@ struct MarkdownTextView: UIViewRepresentable {
                 if !view.isFirstResponder { _ = view.becomeFirstResponder() }
                 view.findInteraction?.presentFindNavigator(showingReplace: false)
             }
+            bridge.expandAllSections = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.expandAllSections(in: view)
+            }
+            bridge.collapseAllSections = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.collapseAllSections(in: view)
+            }
             bridge.focusEditorAndApply = { [weak self, weak view] action in
                 guard let self, let view else { return }
                 if self.tables?.hasFocus != true, !view.isFirstResponder {
@@ -548,6 +595,9 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.isKeyboardActive = view.isFirstResponder || (tables?.hasFocus == true)
             bridge.canUndo = view.undoManager?.canUndo ?? false
             bridge.canRedo = view.undoManager?.canRedo ?? false
+            bridge.hasFoldableHeadings = preview?.hasFoldableHeadings ?? false
+            bridge.hasCollapsedHeadings = preview?.hasCollapsedHeadings ?? false
+            bridge.hasExpandedFoldableHeadings = preview?.hasExpandedFoldableHeadings ?? false
             bridge.onUndoStateChanged?()
         }
 
@@ -684,7 +734,11 @@ struct MarkdownTextView: UIViewRepresentable {
         }
 
         func apply(_ edit: MarkdownEdits.Edit, in textView: UITextView) {
+            let nsLen = ((textView.text ?? "") as NSString).length
             guard !edit.changesNothing,
+                  edit.range.location != NSNotFound,
+                  edit.range.location >= 0,
+                  NSMaxRange(edit.range) <= nsLen,
                   let start = textView.position(from: textView.beginningOfDocument, offset: edit.range.location),
                   let end = textView.position(from: start, offset: edit.range.length),
                   let range = textView.textRange(from: start, to: end) else { return }
@@ -692,7 +746,64 @@ struct MarkdownTextView: UIViewRepresentable {
             applyingEdit = true
             defer { applyingEdit = false }
             textView.replace(range, withText: edit.replacement)
-            textView.selectedRange = edit.selection
+            let newLen = ((textView.text ?? "") as NSString).length
+            let loc = min(max(0, edit.selection.location), newLen)
+            textView.selectedRange = NSRange(location: loc, length: min(max(0, edit.selection.length), newLen - loc))
+        }
+
+        /// A tap on a heading disclosure chevron: folds/unfolds visually without touching note bytes or opening the keyboard.
+        @discardableResult
+        func toggleHeadingFold(paragraphAt location: Int, in textView: UITextView) -> Bool {
+            guard textView.markedTextRange == nil, let preview else { return false }
+            // End table cell editing BEFORE collapsing so any in-progress IME composition commits cleanly first.
+            if let focus = tables?.focus, let spans = tables?.spans, spans.indices.contains(focus.table),
+               let section = HeadingSections.section(startingAt: location, in: preview.context.headingSections),
+               !preview.context.collapsedHeadings.contains(location),
+               NSIntersectionRange(spans[focus.table].range, section.bodyRange).length > 0 {
+                tables?.endFocus()
+            }
+            let result = preview.toggleHeadingFold(at: location, currentSelection: textView.selectedRange)
+            guard result.toggled else { return false }
+            if let adjusted = result.adjustedSelection {
+                applyingEdit = true
+                textView.selectedRange = adjusted
+                applyingEdit = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (textView as? EditorTextView)?.gridsNeedLayout()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: textView)
+            return true
+        }
+
+        func expandAllSections(in textView: UITextView) {
+            guard textView.markedTextRange == nil, let preview, preview.expandAllHeadings() else { return }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (textView as? EditorTextView)?.gridsNeedLayout()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: textView)
+        }
+
+        func collapseAllSections(in textView: UITextView) {
+            guard textView.markedTextRange == nil, let preview else { return }
+            if tables?.hasFocus == true {
+                tables?.endFocus()
+            }
+            let result = preview.collapseAllHeadings(currentSelection: textView.selectedRange)
+            guard result.changed else { return }
+            if let adjusted = result.adjustedSelection {
+                applyingEdit = true
+                textView.selectedRange = adjusted
+                applyingEdit = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (textView as? EditorTextView)?.gridsNeedLayout()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: textView)
         }
 
         /// A tap on a checkbox: one byte. The caret stays where it is and the keyboard stays as it is.
@@ -723,9 +834,13 @@ struct MarkdownTextView: UIViewRepresentable {
         private func refresh(_ textView: UITextView) {
             // Never restyle in the middle of a composition.
             guard textView.markedTextRange == nil, let preview else { return }
+            let beforeCollapsed = preview.context.collapsedHeadings
             preview.update(selection: textView.selectedRange, focused: textView.isFirstResponder)
             textView.typingAttributes = preview.typingAttributes(at: textView.selectedRange.location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.context.collapsedHeadings != beforeCollapsed {
+                onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            }
             syncBridge(for: textView)
         }
 
@@ -837,9 +952,25 @@ final class EditorTextView: UITextView {
         checkboxOverlay = overlay
     }
 
+    private(set) lazy var foldTarget: TaskBoxTarget = {
+        let target = TaskBoxTarget(frame: .zero)
+        target.isAccessibilityElement = false
+        target.addAction(UIAction { [weak self, weak target] _ in
+            guard let self, let target else { return }
+            self.coordinator?.toggleHeadingFold(paragraphAt: target.paragraph, in: self)
+        }, for: .touchUpInside)
+        addSubview(target)
+        return target
+    }()
+
     /// The paragraph whose checkbox is under a point of this view.
     func taskParagraph(at point: CGPoint) -> Int? {
         coordinator?.preview?.taskParagraph(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
+    }
+
+    /// The foldable heading paragraph whose disclosure chevron (or collapsed pill) is under a point of this view.
+    func headingDisclosure(at point: CGPoint) -> Int? {
+        coordinator?.preview?.headingDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
     }
 
     func linkMatch(at point: CGPoint) -> MarkdownEdits.LinkMatch? {
@@ -853,8 +984,11 @@ final class EditorTextView: UITextView {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let owner else { return false }
+            if gestureRecognizer === owner.pinchZoomRecognizer {
+                return true
+            }
             let point = touch.location(in: owner)
-            if owner.taskParagraph(at: point) != nil { return false }
+            if owner.taskParagraph(at: point) != nil || owner.headingDisclosure(at: point) != nil { return false }
             if let tables = owner.coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) {
                 return false
             }
@@ -878,6 +1012,13 @@ final class EditorTextView: UITextView {
     }
 
     private lazy var tapDelegate = TapDelegate(self)
+    private var pinchBaseScale: CGFloat = 1.0
+
+    private lazy var pinchZoomRecognizer: UIPinchGestureRecognizer = {
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinchZoom(_:)))
+        pinch.delegate = tapDelegate
+        return pinch
+    }()
 
     private lazy var linkTapRecognizer: UITapGestureRecognizer = {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleLinkTap(_:)))
@@ -903,6 +1044,27 @@ final class EditorTextView: UITextView {
             let existing = gestureRecognizers ?? []
             if !existing.contains(linkTapRecognizer) { addGestureRecognizer(linkTapRecognizer) }
             if !existing.contains(focusTapRecognizer) { addGestureRecognizer(focusTapRecognizer) }
+            if !existing.contains(pinchZoomRecognizer) { addGestureRecognizer(pinchZoomRecognizer) }
+        }
+    }
+
+    @objc private func handlePinchZoom(_ recognizer: UIPinchGestureRecognizer) {
+        guard markedTextRange == nil, let coordinator else { return }
+        switch recognizer.state {
+        case .began:
+            pinchBaseScale = coordinator.preview?.context.zoomScale ?? 1.0
+        case .changed:
+            let target = AppModel.clampedEditorZoom(pinchBaseScale * recognizer.scale)
+            let current = coordinator.preview?.context.zoomScale ?? 1.0
+            if abs(target - current) >= 0.02 {
+                coordinator.applyInteractiveZoom(target, in: self)
+            }
+        case .ended:
+            var target = AppModel.clampedEditorZoom(pinchBaseScale * recognizer.scale)
+            if abs(target - 1.0) <= 0.03 { target = 1.0 }
+            coordinator.applyInteractiveZoom(target, in: self)
+        default:
+            break
         }
     }
 
@@ -917,7 +1079,7 @@ final class EditorTextView: UITextView {
               !isFirstResponder,
               coordinator?.tables?.hasFocus != true else { return }
         let point = recognizer.location(in: self)
-        if taskParagraph(at: point) != nil || linkMatch(at: point) != nil { return }
+        if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil || linkMatch(at: point) != nil { return }
         if let tables = coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) { return }
         let docLength = (text as NSString?)?.length ?? 0
         if let pos = closestPosition(to: point) {
@@ -948,7 +1110,8 @@ final class EditorTextView: UITextView {
     override func caretRect(for position: UITextPosition) -> CGRect {
         let rect = super.caretRect(for: position)
         guard let y = coordinator?.tables?.caretLineUnderLastTable(at: offset(from: beginningOfDocument, to: position)) else { return rect }
-        let height = PlatformFont.preferredFont(forTextStyle: .body).lineHeight
+        let scale = coordinator?.preview?.context.zoomScale ?? 1.0
+        let height = PlatformFont.preferredFont(forTextStyle: .body).lineHeight * scale
         let x = coordinator?.tables?.spans.last?.rightToLeft == true ? bounds.width - textLeftEdge - rect.width : textLeftEdge
         return CGRect(x: x, y: y, width: max(rect.width, 2), height: height)
     }
@@ -967,33 +1130,40 @@ final class EditorTextView: UITextView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if self.point(inside: point, with: event), let paragraph = taskParagraph(at: point) {
-            boxTarget.paragraph = paragraph
-            boxTarget.frame = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
-            return boxTarget
+        if self.point(inside: point, with: event) {
+            if let paragraph = taskParagraph(at: point) {
+                boxTarget.paragraph = paragraph
+                boxTarget.frame = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+                return boxTarget
+            }
+            if let paragraph = headingDisclosure(at: point) {
+                foldTarget.paragraph = paragraph
+                foldTarget.frame = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+                return foldTarget
+            }
         }
         return super.hitTest(point, with: event)
     }
 
-    /// A drag that starts on a checkbox is still a scroll.
+    /// A drag that starts on a checkbox or heading chevron is still a scroll.
     override func touchesShouldCancel(in view: UIView) -> Bool {
-        view === boxTarget ? true : super.touchesShouldCancel(in: view)
+        (view === boxTarget || view === foldTarget) ? true : super.touchesShouldCancel(in: view)
     }
 
-    /// The text view's own tap recognizers too, in case the rule above doesn't reach them: a tap on a checkbox places no caret.
+    /// The text view's own tap recognizers too, in case the rule above doesn't reach them: a tap on a checkbox or chevron places no caret.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         let point = recognizer.location(in: self)
         if recognizer === linkTapRecognizer {
-            if taskParagraph(at: point) != nil { return false }
+            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil { return false }
             if let tables = coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) { return false }
             return linkMatch(at: point) != nil
         }
         if let tap = recognizer as? UITapGestureRecognizer {
-            if taskParagraph(at: point) != nil { return false }
+            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil { return false }
             if tap.numberOfTapsRequired == 1, linkMatch(at: point) != nil { return false }
         }
-        // A press on a grid is the grid's: it places no caret in the hidden text. A drag on one still scrolls the note.
-        if recognizer !== panGestureRecognizer, let tables = coordinator?.tables {
+        // A press on a grid is the grid's: it places no caret in the hidden text. A drag or pinch still scrolls/zooms the note.
+        if recognizer !== panGestureRecognizer, recognizer !== pinchZoomRecognizer, let tables = coordinator?.tables {
             if tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) { return false }
         }
         return super.gestureRecognizerShouldBegin(recognizer)
@@ -1003,25 +1173,56 @@ final class EditorTextView: UITextView {
     override var keyCommands: [UIKeyCommand]? {
         let outdent = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(outdentFromKeyboard))
         outdent.wantsPriorityOverSystemBehavior = true
-        return (super.keyCommands ?? []) + [outdent]
+        let zoomInPlus = UIKeyCommand(input: "+", modifierFlags: .command, action: #selector(zoomInFromKeyboard))
+        zoomInPlus.discoverabilityTitle = String(localized: "Zoom In")
+        let zoomInEq = UIKeyCommand(input: "=", modifierFlags: .command, action: #selector(zoomInFromKeyboard))
+        let zoomOut = UIKeyCommand(input: "-", modifierFlags: .command, action: #selector(zoomOutFromKeyboard))
+        zoomOut.discoverabilityTitle = String(localized: "Zoom Out")
+        let zoomReset = UIKeyCommand(input: "0", modifierFlags: .command, action: #selector(resetZoomFromKeyboard))
+        zoomReset.discoverabilityTitle = String(localized: "Actual Size")
+        let quickOpen = UIKeyCommand(input: "o", modifierFlags: .command, action: #selector(quickOpenFromKeyboard))
+        quickOpen.discoverabilityTitle = String(localized: "Quick Open…")
+        return (super.keyCommands ?? []) + [outdent, zoomInPlus, zoomInEq, zoomOut, zoomReset, quickOpen]
+    }
+
+    @objc private func quickOpenFromKeyboard() {
+        coordinator?.bridge?.onQuickOpen?()
     }
 
     @objc private func outdentFromKeyboard() {
         coordinator?.perform(.outdent, in: self)
     }
 
+    @objc private func zoomInFromKeyboard() {
+        let current = coordinator?.preview?.context.zoomScale ?? 1.0
+        coordinator?.applyInteractiveZoom(current + AppModel.editorZoomStep, in: self)
+    }
+
+    @objc private func zoomOutFromKeyboard() {
+        let current = coordinator?.preview?.context.zoomScale ?? 1.0
+        coordinator?.applyInteractiveZoom(current - AppModel.editorZoomStep, in: self)
+    }
+
+    @objc private func resetZoomFromKeyboard() {
+        coordinator?.applyInteractiveZoom(1.0, in: self)
+    }
+
     /// Copy gives the Markdown source, plain, marks and all: never the look, with its hidden characters.
     override func copy(_ sender: Any?) {
-        guard selectedRange.length > 0 else { return }
-        UIPasteboard.general.string = (text as NSString).substring(with: selectedRange)
+        guard let source = text, selectedRange.location != NSNotFound, selectedRange.length > 0 else { return }
+        let ns = source as NSString
+        guard NSMaxRange(selectedRange) <= ns.length else { return }
+        UIPasteboard.general.string = ns.substring(with: selectedRange)
     }
 
     override func cut(_ sender: Any?) {
-        guard selectedRange.length > 0 else { return }
+        guard let source = text, selectedRange.location != NSNotFound, selectedRange.length > 0 else { return }
+        let ns = source as NSString
+        guard NSMaxRange(selectedRange) <= ns.length else { return }
         copy(sender)
         // As a delete would: lines cut out of a list renumber it.
         let plain = MarkdownEdits.Edit(range: selectedRange, replacement: "", selection: NSRange(location: selectedRange.location, length: 0))
-        coordinator?.applyGuarded(MarkdownEdits.typing("", replacing: selectedRange, in: text) ?? plain, in: self)
+        coordinator?.applyGuarded(MarkdownEdits.typing("", replacing: selectedRange, in: source) ?? plain, in: self)
     }
 }
 
@@ -1046,9 +1247,15 @@ struct MarkdownTextView: NSViewRepresentable {
     var onDidApplyStartAction: () -> Void = {}
     var bridge: EditorBridge? = nil
     var autofocus: Bool = true
+    var zoomScale: CGFloat = 1.0
+    var onZoomChange: ((CGFloat) -> Void)? = nil
+    var initialCollapsedHeadings: Set<String> = []
+    var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
     let onEdit: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onEdit: onEdit, bridge: bridge) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange)
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = EditorTextView.scrollableTextView()
@@ -1070,13 +1277,13 @@ struct MarkdownTextView: NSViewRepresentable {
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true
         view.textContainerInset = NSSize(width: 12, height: 8)
-        view.typingAttributes = MarkdownStyler.typing
+        view.typingAttributes = MarkdownStyler.typing(scale: zoomScale)
         view.string = text
         if text == "# " {
             view.setSelectedRange(NSRange(location: 2, length: 0))
         }
         view.setAccessibilityIdentifier("note.editor.text")
-        context.coordinator.attach(to: view)
+        context.coordinator.attach(to: view, zoomScale: zoomScale, initialCollapsedHeadings: initialCollapsedHeadings)
         context.coordinator.revision = externalRevision
         let startCell = startCell
         let startAction = startAction
@@ -1098,9 +1305,12 @@ struct MarkdownTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.onEdit = onEdit
+        context.coordinator.onZoomChange = onZoomChange
+        context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         context.coordinator.bridge = bridge
         if let view = scroll.documentView as? NSTextView {
             context.coordinator.bindBridge(to: view)
+            context.coordinator.setZoomScale(zoomScale, in: view)
         }
         guard context.coordinator.revision != externalRevision, let view = scroll.documentView as? NSTextView else { return }
         context.coordinator.revision = externalRevision
@@ -1116,6 +1326,8 @@ struct MarkdownTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var onEdit: (String) -> Void
+        var onZoomChange: ((CGFloat) -> Void)?
+        var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
         weak var bridge: EditorBridge?
         var revision = 0
         /// Dedicated per-note undo stack so switching notes never leaks or corrupts undo history across notes.
@@ -1127,9 +1339,11 @@ struct MarkdownTextView: NSViewRepresentable {
         private var isApplying = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil) {
             self.onEdit = onEdit
             self.bridge = bridge
+            self.onZoomChange = onZoomChange
+            self.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         }
 
         isolated deinit {
@@ -1145,10 +1359,13 @@ struct MarkdownTextView: NSViewRepresentable {
         func reloaded(_ view: NSTextView) {
             guard let preview else { return }
             let focus = tables?.focusBeforeReload()
+            let savedCollapsed = preview.collapsedHeadingKeys()
             preview.reload(selection: view.selectedRange(), focused: view.window?.firstResponder === view)
+            preview.restoreCollapsedHeadingKeys(savedCollapsed, avoiding: view.selectedRange())
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             tables?.tablesReloaded(from: focus)
             settleSelection(of: view)
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
 
         /// The selection can't rest in a table's hidden text.
@@ -1156,10 +1373,25 @@ struct MarkdownTextView: NSViewRepresentable {
             if let moved = tables?.settleSelection(view.selectedRange(), isFirstResponder: view.window?.firstResponder === view) { view.setSelectedRange(moved) }
         }
 
-        func attach(to view: EditorTextView) {
+        func setZoomScale(_ scale: CGFloat, in view: NSTextView) {
+            guard !view.hasMarkedText(), let preview else { return }
+            let clamped = AppModel.clampedEditorZoom(scale)
+            guard abs(clamped - preview.context.zoomScale) >= 0.001 else { return }
+            preview.setZoomScale(clamped)
+            view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
+            tables?.fontsChanged()
+        }
+
+        func applyInteractiveZoom(_ scale: CGFloat, in view: NSTextView) {
+            let clamped = AppModel.clampedEditorZoom(scale)
+            setZoomScale(clamped, in: view)
+            onZoomChange?(clamped)
+        }
+
+        func attach(to view: EditorTextView, zoomScale: CGFloat = 1.0, initialCollapsedHeadings: Set<String> = []) {
             guard let storage = view.textStorage else { return }
             view.coordinator = self
-            let preview = LivePreview(storage: storage, layoutManager: view.textLayoutManager, hidesMarks: !NSWorkspace.shared.isVoiceOverEnabled)
+            let preview = LivePreview(storage: storage, layoutManager: view.textLayoutManager, hidesMarks: !NSWorkspace.shared.isVoiceOverEnabled, zoomScale: zoomScale)
             self.preview = preview
             let tables = TableOverlay(textView: view, preview: preview)
             tables.focusChanged = { [weak self, weak view] in
@@ -1175,11 +1407,19 @@ struct MarkdownTextView: NSViewRepresentable {
                 self.textChanged(in: view)
             }
             preview.reload(selection: view.selectedRange(), focused: view.window?.firstResponder === view)
+            preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange())
             tables.tablesChanged()
             settleSelection(of: view)
-            voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak preview] workspace, _ in
+            voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self, weak preview, weak view] workspace, _ in
                 let enabled = workspace.isVoiceOverEnabled
-                DispatchQueue.main.async { preview?.setHidesMarks(!enabled) }
+                DispatchQueue.main.async {
+                    preview?.setHidesMarks(!enabled)
+                    if let self, let view {
+                        if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
+                        self.tables?.layoutGrids()
+                        self.syncBridge(for: view)
+                    }
+                }
             }
             // With VoiceOver a checkbox has no glyph to find, so ticking is an action on the line.
             view.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: "Tick or Untick This Task")) { [weak self, weak view] in
@@ -1250,6 +1490,14 @@ struct MarkdownTextView: NSViewRepresentable {
                 item.tag = NSTextFinder.Action.showFindInterface.rawValue
                 view.performFindPanelAction(item)
             }
+            bridge.expandAllSections = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.expandAllSections(in: view)
+            }
+            bridge.collapseAllSections = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.collapseAllSections(in: view)
+            }
         }
 
         func syncBridge(for view: NSTextView) {
@@ -1282,6 +1530,9 @@ struct MarkdownTextView: NSViewRepresentable {
             }
             bridge.canUndo = undoManager.canUndo
             bridge.canRedo = undoManager.canRedo
+            bridge.hasFoldableHeadings = preview?.hasFoldableHeadings ?? false
+            bridge.hasCollapsedHeadings = preview?.hasCollapsedHeadings ?? false
+            bridge.hasExpandedFoldableHeadings = preview?.hasExpandedFoldableHeadings ?? false
             bridge.onUndoStateChanged?()
         }
 
@@ -1391,13 +1642,73 @@ struct MarkdownTextView: NSViewRepresentable {
 
         /// One undo step of its own, not merged with the typing around it.
         func apply(_ edit: MarkdownEdits.Edit, in view: NSTextView) {
-            guard !edit.changesNothing else { return }
+            let nsLen = (view.string as NSString).length
+            guard !edit.changesNothing,
+                  edit.range.location != NSNotFound,
+                  edit.range.location >= 0,
+                  NSMaxRange(edit.range) <= nsLen else { return }
             isApplying = true
             defer { isApplying = false }
             view.breakUndoCoalescing()
             view.insertText(edit.replacement, replacementRange: edit.range)
-            view.setSelectedRange(edit.selection)
+            let newLen = (view.string as NSString).length
+            let loc = min(max(0, edit.selection.location), newLen)
+            view.setSelectedRange(NSRange(location: loc, length: min(max(0, edit.selection.length), newLen - loc)))
             view.breakUndoCoalescing()
+        }
+
+        /// A click on a heading disclosure chevron: folds/unfolds visually without touching note bytes.
+        @discardableResult
+        func toggleHeadingFold(paragraphAt location: Int, in view: NSTextView) -> Bool {
+            guard !view.hasMarkedText(), let preview else { return false }
+            // End table cell editing BEFORE collapsing so any in-progress IME composition commits cleanly first.
+            if let focus = tables?.focus, let spans = tables?.spans, spans.indices.contains(focus.table),
+               let section = HeadingSections.section(startingAt: location, in: preview.context.headingSections),
+               !preview.context.collapsedHeadings.contains(location),
+               NSIntersectionRange(spans[focus.table].range, section.bodyRange).length > 0 {
+                tables?.endFocus()
+            }
+            let result = preview.toggleHeadingFold(at: location, currentSelection: view.selectedRange())
+            guard result.toggled else { return false }
+            if let adjusted = result.adjustedSelection {
+                isApplying = true
+                view.setSelectedRange(adjusted)
+                isApplying = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (view as? EditorTextView)?.gridsNeedLayout()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: view)
+            return true
+        }
+
+        func expandAllSections(in view: NSTextView) {
+            guard !view.hasMarkedText(), let preview, preview.expandAllHeadings() else { return }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (view as? EditorTextView)?.gridsNeedLayout()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: view)
+        }
+
+        func collapseAllSections(in view: NSTextView) {
+            guard !view.hasMarkedText(), let preview else { return }
+            if tables?.hasFocus == true {
+                tables?.endFocus()
+            }
+            let result = preview.collapseAllHeadings(currentSelection: view.selectedRange())
+            guard result.changed else { return }
+            if let adjusted = result.adjustedSelection {
+                isApplying = true
+                view.setSelectedRange(adjusted)
+                isApplying = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            tables?.layoutGrids()
+            (view as? EditorTextView)?.gridsNeedLayout()
+            onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: view)
         }
 
         /// A click on a checkbox: one byte. The caret stays where it is.
@@ -1427,9 +1738,13 @@ struct MarkdownTextView: NSViewRepresentable {
         func refresh(_ view: NSTextView) {
             // Never restyle in the middle of a composition.
             guard !view.hasMarkedText(), let preview else { return }
+            let beforeCollapsed = preview.context.collapsedHeadings
             preview.update(selection: view.selectedRange(), focused: view.window?.firstResponder === view)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.context.collapsedHeadings != beforeCollapsed {
+                onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            }
             syncBridge(for: view)
         }
 
@@ -1488,16 +1803,47 @@ final class EditorTextView: NSTextView {
         coordinator?.preview?.taskParagraph(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
+    /// The foldable heading paragraph whose disclosure chevron (or collapsed pill) is under a point of this view.
+    func headingDisclosure(at point: NSPoint) -> Int? {
+        coordinator?.preview?.headingDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
+    }
+
     func linkMatch(at point: NSPoint) -> MarkdownEdits.LinkMatch? {
         coordinator?.preview?.linkMatch(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
-    /// A press on a checkbox or link, waiting to see whether it is a click or the start of a selection.
+    /// A press on a checkbox, heading disclosure chevron, or link, waiting to see whether it is a click or the start of a selection.
     private var pressOnBox: (paragraph: Int, down: NSEvent)?
+    private var pressOnHeadingFold: (paragraph: Int, down: NSEvent)?
     private var pressOnLink: (match: MarkdownEdits.LinkMatch, down: NSEvent)?
     private var contextMenuLinkMatch: MarkdownEdits.LinkMatch?
     private weak var checkboxOverlay: CheckboxOverlayView?
     private var cursorTrackingArea: NSTrackingArea?
+    private var pinchRunningScale: CGFloat = 1.0
+
+    override func magnify(with event: NSEvent) {
+        guard !hasMarkedText(), let coordinator else {
+            super.magnify(with: event)
+            return
+        }
+        switch event.phase {
+        case .began:
+            pinchRunningScale = coordinator.preview?.context.zoomScale ?? 1.0
+        case .changed:
+            pinchRunningScale = AppModel.clampedEditorZoom(pinchRunningScale * (1 + event.magnification))
+            let current = coordinator.preview?.context.zoomScale ?? 1.0
+            if abs(pinchRunningScale - current) >= 0.02 {
+                coordinator.applyInteractiveZoom(pinchRunningScale, in: self)
+            }
+        case .ended, .cancelled:
+            var finalScale = AppModel.clampedEditorZoom(pinchRunningScale * (1 + event.magnification))
+            if abs(finalScale - 1.0) <= 0.03 { finalScale = 1.0 }
+            pinchRunningScale = finalScale
+            coordinator.applyInteractiveZoom(finalScale, in: self)
+        default:
+            break
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1518,6 +1864,10 @@ final class EditorTextView: NSTextView {
         }
         if taskParagraph(at: point) != nil {
             NSCursor.arrow.set()
+            return true
+        }
+        if headingDisclosure(at: point) != nil {
+            NSCursor.pointingHand.set()
             return true
         }
         if coordinator?.bridge != nil, linkMatch(at: point) != nil {
@@ -1587,12 +1937,17 @@ final class EditorTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         pressOnBox = nil
+        pressOnHeadingFold = nil
         pressOnLink = nil
         let point = convert(event.locationInWindow, from: nil)
         let plain = event.clickCount == 1 && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
         if plain, let paragraph = taskParagraph(at: point) {
             pressOnBox = (paragraph, event)
             showPressedCheckbox(forParagraphAt: paragraph)
+            return
+        }
+        if plain, let paragraph = headingDisclosure(at: point) {
+            pressOnHeadingFold = (paragraph, event)
             return
         }
         if plain || event.modifierFlags.contains(.command), coordinator?.bridge != nil, let match = linkMatch(at: point) {
@@ -1612,6 +1967,11 @@ final class EditorTextView: NSTextView {
             super.mouseDown(with: press.down)
             return
         }
+        if let press = pressOnHeadingFold {
+            pressOnHeadingFold = nil
+            super.mouseDown(with: press.down)
+            return
+        }
         if let press = pressOnLink {
             pressOnLink = nil
             super.mouseDown(with: press.down)
@@ -1624,6 +1984,11 @@ final class EditorTextView: NSTextView {
         if let press = pressOnBox {
             pressOnBox = nil
             coordinator?.toggleTick(paragraphAt: press.paragraph, in: self)
+            return
+        }
+        if let press = pressOnHeadingFold {
+            pressOnHeadingFold = nil
+            coordinator?.toggleHeadingFold(paragraphAt: press.paragraph, in: self)
             return
         }
         if let press = pressOnLink {

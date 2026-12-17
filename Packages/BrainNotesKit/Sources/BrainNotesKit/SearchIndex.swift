@@ -277,8 +277,11 @@ public final class SearchIndex: @unchecked Sendable {
                 SELECT path, highlight(fts, 1, char(57344), char(57345)) AS t,
                        snippet(fts, 2, char(57344), char(57345), '…', 16) AS s
                 FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?
-                """, arguments: [match, limit]).map { r in
-                SearchHit(path: r["path"], title: r["t"], snippet: (r["s"] as String).replacingOccurrences(of: "\n", with: " "))
+                """, arguments: [match, limit]).compactMap { r -> SearchHit? in
+                guard let path = r["path"] as String?, !path.isEmpty else { return nil }
+                let title = (r["t"] as String?) ?? ""
+                let snippet = ((r["s"] as String?) ?? "").replacingOccurrences(of: "\n", with: " ")
+                return SearchHit(path: path, title: title, snippet: snippet)
             }
         }) ?? []
     }

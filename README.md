@@ -91,6 +91,18 @@ Read the full security architecture and GitHub App setup guide in **[SECURITY.md
 
 ---
 
+## Use with AI agents (`brain-notes` skill)
+
+Brain Notes ships an official agent skill at **[`skills/brain-notes/SKILL.md`](skills/brain-notes/SKILL.md)** for Claude Code, Claude Duet, Codex, Cursor, and `gbrain`. It teaches your AI agent how to:
+
+- Generate **zero-knowledge 1-tap Universal Links** (`https://brain-notes-app.vercel.app/open#<path>`) in morning briefs and chat replies so tapping a note name opens it straight in Brain Notes on iPhone or Mac.
+- Write clean ATX `##` / `###` sections (which collapse natively in Brain Notes and merge cleanly via 3-way Git merge), `[[wikilinks]]` (surfaced in each note's collapsible **Linked Mentions** footer), GFM tables, checklists, highlights, and `pinned: true` frontmatter.
+- Respect hidden paths (`.git/`, `private/`, `_trash/`, `_templates/`, `_folder.md`).
+
+Copy `skills/brain-notes/SKILL.md` into your agent's skills folder (e.g., `.claude/skills/brain-notes/SKILL.md` or `.agents/skills/brain-notes/SKILL.md`), or point your agent directly at the file.
+
+---
+
 ## Run the tests
 
 The test suite runs offline against an in-process fake GitHub server and a temporary folder. It never touches your Keychain or the network.
@@ -111,6 +123,7 @@ swift test --package-path Packages/BrainNotesKit
 App/                      iOS & macOS SwiftUI app (open BrainNotes.xcodeproj)
 Packages/BrainNotesKit/   Sync engine, GitHub client, SQLite journal, FTS5 search, Markdown tables
 Sources/BrainMerge/       Pure 3-way Markdown merge engine and commit planner (zero dependencies)
+skills/brain-notes/       Official SKILL.md teaching AI agents Brain Notes links & Markdown flavor
 Fixtures/demo-brain/      Sample notes used by Sample Mode and offline tests
 spec/merge/               TypeScript reference implementation and JSON test vectors
 docs/                     Merge specification (merge-spec.md), engineering case study, and onboarding flow

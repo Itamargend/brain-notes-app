@@ -323,9 +323,11 @@ final class TableOverlay: NSObject {
     init(textView: EditorTextView, preview: LivePreview) {
         self.textView = textView
         self.preview = preview
+        self.painter = MarkdownStyler.CellPainter(scale: preview.context.zoomScale)
         super.init()
         preview.tableHeight = { [weak self] table, index in
-            self?.geometry(of: table, index: index).reservedHeight ?? MarkdownStyler.estimatedTableHeight(table)
+            guard let self else { return MarkdownStyler.estimatedTableHeight(table) }
+            return self.geometry(of: table, index: index).reservedHeight
         }
     }
 
@@ -474,17 +476,14 @@ final class TableOverlay: NSObject {
         defer { isLayingOut = false }
         let width = textWidth
         if abs(width - knownTextWidth) > 0.5 {
-            let isFirst = knownTextWidth == 0
             knownTextWidth = width
             frozen = nil
-            // Not from inside a layout pass, and at once if nothing has been laid out for the old width yet.
-            if isFirst {
-                preview.refreshTableHeights()
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.preview.refreshTableHeights()
-                    self?.textView?.gridsNeedLayout()
-                }
+            // Never mutate `NSTextStorage` synchronously inside `layout()` / `layoutSubviews()` (TextKit 2 re-entrancy hazard),
+            // and never restyle while IME composition is active.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = self.textView, !view.isNoteComposing else { return }
+                self.preview.refreshTableHeights()
+                view.gridsNeedLayout()
             }
         }
         let start = content.documentRange.location
@@ -493,12 +492,20 @@ final class TableOverlay: NSObject {
         if let viewport = manager.textViewportLayoutController.viewportRange {
             let from = content.offset(from: start, to: viewport.location)
             let to = content.offset(from: start, to: viewport.endLocation)
-            visible = (from - 2_000)..<(to + 2_000)
+            if from != NSNotFound, to != NSNotFound, from >= 0, to >= from {
+                let lower = max(0, from - 2_000)
+                let upper = min(Int.max - 2_000, to) + 2_000
+                visible = lower..<upper
+            }
         }
         for index in spans.indices where index < grids.count {
             let span = spans[index]
             let grid = grids[index]
             grid.index = index
+            if preview.isFolded(location: span.range.location) {
+                grid.isHidden = true
+                continue
+            }
             let isNear = span.range.location < visible.upperBound && NSMaxRange(span.range) > visible.lowerBound
             guard isNear || focus?.table == index, let location = content.location(start, offsetBy: span.range.location) else {
                 grid.isHidden = true
@@ -516,9 +523,9 @@ final class TableOverlay: NSObject {
         }
     }
 
-    /// The text size or Bold Text changed: everything is measured again.
+    /// The text size, Bold Text, or editor zoom changed: everything is measured again.
     func fontsChanged() {
-        painter = MarkdownStyler.CellPainter()
+        painter = MarkdownStyler.CellPainter(scale: preview.context.zoomScale)
         measured.removeAll()
         knownGeometry.removeAll()
         frozen = nil
@@ -545,6 +552,9 @@ final class TableOverlay: NSObject {
         case let .moves(range):
             return range
         case let .enters(table, atStart):
+            guard spans.indices.contains(table) else { return nil }
+            // Never enter a hidden table inside a collapsed heading — let `LivePreview.update` auto-unfold first.
+            if preview.isFolded(location: spans[table].range.location) { return nil }
             guard isFirstResponder else {
                 return NSRange(location: NSMaxRange(spans[table].range), length: 0)
             }
@@ -572,20 +582,26 @@ final class TableOverlay: NSObject {
 
     /// The cell's editor takes the focus, showing that cell's text.
     func focusCell(_ address: TableCellAddress, caret: TableCaret) {
-        guard spans.indices.contains(address.table) else { return }
+        let index = address.table
+        guard spans.indices.contains(index),
+              grids.indices.contains(index),
+              !preview.isFolded(location: spans[index].range.location) else { return }
         finishComposition()
         closeRun()
         let previous = focus
-        if let previous, previous.table != address.table, grids.indices.contains(previous.table) {
+        if let previous, previous.table != index, grids.indices.contains(previous.table) {
             grids[previous.table].hideEditor()
         }
         focus = address
-        if previous?.table != address.table { frozen = nil }
-        let index = address.table
+        if previous?.table != index { frozen = nil }
         preview.refreshTableHeights()
         layoutGrids()
         grids[index].isHidden = false
-        guard let editor = grids[index].showEditor(at: address.cell) else { return }
+        guard let editor = grids[index].showEditor(at: address.cell) else {
+            focus = nil
+            focusChanged?()
+            return
+        }
         loadEditor(editor, cell: address.cell)
         editor.beginEditingCell()
         place(caret, in: editor)
@@ -835,7 +851,7 @@ final class TableOverlay: NSObject {
         closeRun()
         frozen = nil
         apply(table: index, focusAfter: cell, coalescing: false, change)
-        guard let focus, let editor = grids[focus.table].showEditor(at: focus.cell) else { return }
+        guard let focus, grids.indices.contains(focus.table), let editor = grids[focus.table].showEditor(at: focus.cell) else { return }
         loadEditor(editor, cell: focus.cell)
         editor.cellSelection = NSRange(location: (editor.cellText as NSString).length, length: 0)
         focusChanged?()
@@ -869,12 +885,16 @@ final class TableOverlay: NSObject {
 
     /// Takes a table out, its own undo step. The note has the focus after it, where the table was.
     private func deleteTable(_ index: Int) {
-        guard let view = textView else { return }
+        guard let view = textView, spans.indices.contains(index) else { return }
         let span = kitSpans[index]
         let text = view.noteText
+        let ns = text as NSString
+        guard NSMaxRange(span.range) <= ns.length,
+              ns.substring(with: span.range).utf8.elementsEqual(span.table.markdown.utf8) else { return }
         let removal = TableEdits.deletingTable(span, in: text)
+        guard NSMaxRange(removal.range) <= ns.length else { return }
         closeRun()
-        let step = TableUndoStep(start: removal.range.location, before: (text as NSString).substring(with: removal.range), after: "", focusBefore: focus, focusAfter: nil)
+        let step = TableUndoStep(start: removal.range.location, before: ns.substring(with: removal.range), after: "", focusBefore: focus, focusAfter: nil)
         register(step, undoing: true)
         focus = nil
         frozen = nil
@@ -892,8 +912,13 @@ final class TableOverlay: NSObject {
 
     /// A blank line above a table that starts the note, with the caret on it.
     private func addLineAbove(_ index: Int) {
-        guard let view = textView else { return }
-        let insertion = TableEdits.addingLine(above: kitSpans[index], in: view.noteText)
+        guard let view = textView, spans.indices.contains(index) else { return }
+        let span = kitSpans[index]
+        let text = view.noteText
+        let ns = text as NSString
+        guard NSMaxRange(span.range) <= ns.length,
+              ns.substring(with: span.range).utf8.elementsEqual(span.table.markdown.utf8) else { return }
+        let insertion = TableEdits.addingLine(above: span, in: text)
         closeRun()
         let step = TableUndoStep(start: insertion.range.location, before: "", after: insertion.replacement, focusBefore: focus, focusAfter: nil)
         register(step, undoing: true)
@@ -919,20 +944,24 @@ final class TableOverlay: NSObject {
         manager?.enableUndoRegistration()
         // The note's selection goes along with the text, and a text view that wrote this may have moved it.
         let after: NSRange
+        let replacementLen = (edit.replacement as NSString).length
         if let focus, spans.indices.contains(focus.table) {
             // Nothing has the note's caret while a cell has the focus.
             after = NSRange(location: NSMaxRange(spans[focus.table].range), length: 0)
-        } else if NSMaxRange(before) <= edit.range.location {
+        } else if before.location != NSNotFound, NSMaxRange(before) <= edit.range.location {
             after = before
-        } else if before.location >= NSMaxRange(edit.range) {
-            after = NSRange(location: before.location + (edit.replacement as NSString).length - edit.range.length, length: before.length)
+        } else if before.location != NSNotFound, before.location >= NSMaxRange(edit.range) {
+            after = NSRange(location: max(0, before.location - edit.range.length) + replacementLen, length: before.length)
         } else {
-            after = NSRange(location: edit.range.location + (edit.replacement as NSString).length, length: 0)
+            after = NSRange(location: edit.range.location + replacementLen, length: 0)
         }
-        view.setNoteSelection(after)
+        let resultLen = (view.noteText as NSString).length
+        let clampedLoc = min(max(0, after.location), resultLen)
+        let safeAfter = NSRange(location: clampedLoc, length: min(max(0, after.length), resultLen - clampedLoc))
+        view.setNoteSelection(safeAfter)
         isApplying = false
         // And it never stays in hidden text: an undo can bring a table back around it, or a table up to it.
-        if focus == nil, let moved = settleSelection(after, isFirstResponder: false) { view.setNoteSelection(moved) }
+        if focus == nil, let moved = settleSelection(safeAfter, isFirstResponder: false) { view.setNoteSelection(moved) }
     }
 
     private func register(_ step: TableUndoStep, undoing: Bool) {
@@ -984,7 +1013,9 @@ final class TableOverlay: NSObject {
     /// With the caret at the very end of a note whose last line is a table's, with no line ending: the top of the line it
     /// will start when something is typed. That place has no line yet to draw a caret on.
     func caretLineUnderLastTable(at offset: Int) -> CGFloat? {
-        guard let view = textView, let last = spans.last, offset == NSMaxRange(last.range), grids.count == spans.count else { return nil }
+        guard let view = textView, let last = spans.last,
+              !preview.isFolded(location: last.range.location),
+              offset == NSMaxRange(last.range), grids.count == spans.count else { return nil }
         let ns = view.noteText as NSString
         guard offset == ns.length, offset > 0, ns.character(at: offset - 1) != 0x0A, ns.character(at: offset - 1) != 0x0D else { return nil }
         return grids[spans.count - 1].frame.maxY

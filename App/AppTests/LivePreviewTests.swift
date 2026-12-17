@@ -136,10 +136,9 @@ final class LivePreviewTests: XCTestCase {
         let view = try await editor(Self.sample, focused: false)
         assertBytes(view, Self.sample)
         let marks = try hidden(view)
-        for mark in ["# ", "**", "*", "`", "[[", "]]", "[", "](https://example.com)", "## ", "- [ ] ", "- [x] ", "- ", "  - ", "> ", "---", "```swift", "```"] {
+        for mark in ["# ", "**", "*", "`", "[[", "]]", "[", "](https://example.com)", "## ", "- [ ] ", "- [x] ", "- ", "  - ", "> ", "---", "```swift", "```", "1. "] {
             XCTAssertTrue(marks.contains(mark), "\(mark) is hidden: \(marks)")
         }
-        XCTAssertFalse(marks.contains("1. "), "a number is what a reader needs")
         XCTAssertFalse(marks.joined().contains("https://example.org"), "a bare URL is text")
         XCTAssertFalse(marks.joined().contains("not"), "nothing inside code is syntax")
         try picture("mac-live-preview-light")
@@ -512,34 +511,73 @@ final class LivePreviewTests: XCTestCase {
     private func endOfEvent() { _ = (UndoManager.self as AnyObject).perform(NSSelectorFromString("_endTopLevelGroupings")) }
 
     func testANumberedListKeepsItsNumbersAndHangsItsLines() async throws {
-        let text = "1. First, long enough to wrap around to a second line in a window this wide, which takes some words\n2. Second\n   1. Nested\n      1. Deeper\n10. Tenth\n"
+        let text = "1. First, long enough to wrap around to a second line in a window this wide, which takes some words\n2. Second\n   1. Nested\n      1. Deeper\n10. Tenth\n4. **Strategic** update that wraps onto a second line today to verify exact alignment\n"
         let view = try await editor(text, focused: false)
-        XCTAssertEqual(try hidden(view), ["   ", "      "], "numbers stay, and only their indent goes")
+        let marks = try hidden(view)
+        for expected in ["1. ", "2. ", "   1. ", "      1. ", "10. ", "4. **"] {
+            XCTAssertTrue(marks.contains(expected), "expected \(expected) hidden behind slot decoration: \(marks)")
+        }
         let first = try paragraphStyle(view, at: "First")
-        XCTAssertEqual(first.firstLineHeadIndent, 0)
+        XCTAssertEqual(first.firstLineHeadIndent, first.headIndent, "line 1 and wrapped lines align identically")
         XCTAssertGreaterThanOrEqual(first.headIndent, LivePreviewMetrics.markerSlot, "wrapped lines hang under the text")
         let nested = try paragraphStyle(view, at: "Nested")
-        XCTAssertEqual(nested.firstLineHeadIndent, LivePreviewMetrics.levelIndent, "one level in")
+        XCTAssertEqual(nested.firstLineHeadIndent, nested.headIndent)
         XCTAssertEqual(nested.headIndent, first.headIndent + LivePreviewMetrics.levelIndent)
-        XCTAssertEqual(try paragraphStyle(view, at: "Deeper").firstLineHeadIndent, 2 * LivePreviewMetrics.levelIndent)
-        XCTAssertEqual(try storage(view).attribute(.foregroundColor, at: range(of: "2.", in: view).location, effectiveRange: nil) as? NSColor, NSColor.secondaryLabelColor)
+        XCTAssertEqual(try paragraphStyle(view, at: "Deeper").firstLineHeadIndent, first.headIndent + 2 * LivePreviewMetrics.levelIndent)
 
-        // The text of `1.` and `10.` starts in the same place: the space takes up the difference.
         let s = try storage(view)
-        func width(_ marker: String) -> CGFloat { s.attributedSubstring(from: range(of: marker, in: view)).size().width }
-        XCTAssertEqual(width("1. F"), width("10. T"), accuracy: 12, "both have the F and the T in them")
-        XCTAssertEqual(width("2. "), width("10. "), accuracy: 1)
-        XCTAssertEqual(width("2. "), first.headIndent, accuracy: 1)
-        XCTAssertNil(s.attribute(.kern, at: range(of: "1. F", in: view).location, effectiveRange: nil), "the number itself is as it is")
-        XCTAssertNotNil(s.attribute(.kern, at: range(of: "1. F", in: view).location + 2, effectiveRange: nil))
+        let firstDeco = try XCTUnwrap(s.attribute(.bnLineDecoration, at: range(of: "First", in: view).location, effectiveRange: nil) as? LineDecoration)
+        if case let .numbered(label, _, _) = firstDeco.kind {
+            XCTAssertEqual(label, "1.")
+        } else {
+            XCTFail("expected numbered slot decoration, got \(firstDeco.kind)")
+        }
+        XCTAssertNil(s.attribute(.kern, at: range(of: "1. F", in: view).location + 2, effectiveRange: nil), "no fragile kern hack on space")
+
+        // Verify exact TextKit 2 x-alignment across `1.`, `4. **Strategic**` (bold capital), wrapped line 2, and `10.`.
+        view.layoutSubtreeIfNeeded()
+        let layout = try XCTUnwrap(view.textLayoutManager)
+        let contentManager = try XCTUnwrap(layout.textContentManager)
+        layout.ensureLayout(for: layout.documentRange)
+        func xPosition(of needle: String) throws -> CGFloat {
+            let offset = range(of: needle, in: view).location
+            let loc = try XCTUnwrap(contentManager.location(contentManager.documentRange.location, offsetBy: offset))
+            let frag = try XCTUnwrap(layout.textLayoutFragment(for: loc))
+            let localOffset = offset - contentManager.offset(from: contentManager.documentRange.location, to: frag.rangeInElement.location)
+            let lineFrag = try XCTUnwrap(frag.textLineFragments.first { NSLocationInRange(localOffset, $0.characterRange) })
+            return frag.layoutFragmentFrame.minX + lineFrag.typographicBounds.minX + lineFrag.locationForCharacter(at: localOffset).x
+        }
+        let xFirst = try xPosition(of: "First")
+        let xTenth = try xPosition(of: "Tenth")
+        let xStrategic = try xPosition(of: "Strategic")
+        XCTAssertEqual(xFirst, xTenth, accuracy: 0.5, "1. and 10. text align to the pixel")
+        XCTAssertEqual(xFirst, xStrategic, accuracy: 0.5, "bold capital after 4. aligns with plain numbered text")
+
+        let stratOffset = range(of: "Strategic", in: view).location
+        let stratLoc = try XCTUnwrap(contentManager.location(contentManager.documentRange.location, offsetBy: stratOffset))
+        let stratFrag = try XCTUnwrap(layout.textLayoutFragment(for: stratLoc))
+        if stratFrag.textLineFragments.count >= 2 {
+            let line1 = stratFrag.textLineFragments[0]
+            let line1X = stratFrag.layoutFragmentFrame.minX + line1.typographicBounds.minX + line1.locationForCharacter(at: stratOffset - contentManager.offset(from: contentManager.documentRange.location, to: stratFrag.rangeInElement.location)).x
+            let line2 = stratFrag.textLineFragments[1]
+            let line2X = stratFrag.layoutFragmentFrame.minX + line2.typographicBounds.minX + line2.locationForCharacter(at: line2.characterRange.location).x
+            XCTAssertEqual(line1X, line2X, accuracy: 0.5, "bold capital line 1 and wrapped line 2 align")
+        }
+
         assertBytes(view, text)
         try picture("mac-numbered-list")
 
-        // Even on the caret's line the nested indent stays hidden and aligned.
+        // VoiceOver (`hidesMarks == false`) keeps raw `"1. "` visible so screen readers announce numbers.
+        view.coordinator?.preview?.setHidesMarks(false)
+        try await settle()
+        XCTAssertEqual(try hidden(view), [])
+        XCTAssertEqual(try storage(view).attribute(.foregroundColor, at: range(of: "2.", in: view).location, effectiveRange: nil) as? NSColor, NSColor.secondaryLabelColor)
+
+        // Turning hidesMarks back on restores slot rendering and alignment.
+        view.coordinator?.preview?.setHidesMarks(true)
         window.makeFirstResponder(view)
         try await caret(view, at: "Nested")
-        XCTAssertEqual(try hidden(view), ["   ", "      "])
-        XCTAssertEqual(try paragraphStyle(view, at: "Nested").firstLineHeadIndent, LivePreviewMetrics.levelIndent)
+        XCTAssertEqual(try paragraphStyle(view, at: "Nested").firstLineHeadIndent, first.headIndent + LivePreviewMetrics.levelIndent)
         assertBytes(view, text)
     }
 
@@ -549,7 +587,8 @@ final class LivePreviewTests: XCTestCase {
         XCTAssertEqual(style.baseWritingDirection, .rightToLeft)
         XCTAssertEqual(style.alignment, .right)
         XCTAssertGreaterThan(style.headIndent, 0)
-        XCTAssertEqual(try paragraphStyle(view, at: "פנימי").firstLineHeadIndent, LivePreviewMetrics.levelIndent)
+        XCTAssertEqual(style.firstLineHeadIndent, style.headIndent)
+        XCTAssertEqual(try paragraphStyle(view, at: "פנימי").firstLineHeadIndent, style.headIndent + LivePreviewMetrics.levelIndent)
         try picture("mac-numbered-list-hebrew")
     }
 
@@ -776,7 +815,13 @@ final class LivePreviewTests: XCTestCase {
         assertBytes(view, "9. a\n10. \n11. b\n")
         window.makeFirstResponder(nil)
         try await settle()
-        XCTAssertEqual(try storage(view).attribute(.foregroundColor, at: range(of: "11.", in: view).location, effectiveRange: nil) as? NSColor, NSColor.secondaryLabelColor)
+        let deco = try XCTUnwrap(try storage(view).attribute(.bnLineDecoration, at: range(of: "11.", in: view).location, effectiveRange: nil) as? LineDecoration)
+        if case let .numbered(label, _, _) = deco.kind {
+            XCTAssertEqual(label, "11.")
+        } else {
+            XCTFail("expected numbered slot decoration for 11., got \(deco.kind)")
+        }
+        XCTAssertEqual(try storage(view).attribute(.bnHiddenMark, at: range(of: "11.", in: view).location, effectiveRange: nil) as? Bool, true)
         XCTAssertEqual(try storage(view).attribute(.foregroundColor, at: range(of: "b", in: view).location, effectiveRange: nil) as? NSColor, NSColor.labelColor)
     }
 
@@ -1340,5 +1385,64 @@ final class LivePreviewTests: XCTestCase {
         let line = "caret move on a 271 KB note: median \(median) ms, worst \(moves.last ?? 0) ms\n"
         try? line.write(to: Self.shots.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("editor-caret-timing.txt"), atomically: true, encoding: .utf8)
         XCTAssertLessThan(median, 2, line)
+    }
+
+    // MARK: v1.4 regressions (hover crash, empty bold hiding, editor zoom)
+
+    /// Reproduces the exact P0 macOS/iOS crash (`start + NSNotFound` overflow in `linkMatch(atContainerPoint:)`)
+    /// by sweeping every edge (`±0...±4px`) around every line fragment on multi-paragraph notes with empty lines.
+    func testLinkMatchAroundEveryLineEdgeNeverOverflowsOrCrashes() async throws {
+        let text = "# Title\n\nSecond paragraph with [a link](https://example.com) and trailing text   \n\nThird paragraph\n   1. Indented\n\nhttps://example.org\n"
+        let view = try await editor(text, focused: false)
+        let preview = try XCTUnwrap(view.coordinator?.preview)
+        let layout = try XCTUnwrap(view.textLayoutManager)
+        var fragmentsChecked = 0
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
+            fragmentsChecked += 1
+            for lineFrag in fragment.textLineFragments {
+                let bounds = lineFrag.typographicBounds.offsetBy(dx: fragment.layoutFragmentFrame.minX, dy: fragment.layoutFragmentFrame.minY)
+                for delta: CGFloat in [-4, -3, -2, -1, 0, 1, 2, 3, 4] {
+                    _ = preview.linkMatch(atContainerPoint: CGPoint(x: bounds.minX + delta, y: bounds.midY))
+                    _ = preview.linkMatch(atContainerPoint: CGPoint(x: bounds.maxX + delta, y: bounds.midY))
+                    _ = preview.linkMatch(atContainerPoint: CGPoint(x: bounds.midX, y: bounds.minY + delta))
+                    _ = preview.linkMatch(atContainerPoint: CGPoint(x: bounds.midX, y: bounds.maxY + delta))
+                    _ = preview.linkMatch(atContainerPoint: CGPoint(x: bounds.maxX + 20, y: bounds.maxY + delta))
+                }
+            }
+            return true
+        }
+        XCTAssertGreaterThanOrEqual(fragmentsChecked, 4)
+        assertBytes(view, text)
+    }
+
+    func testEmptyBoldMarksStayHiddenInIndentedList() async throws {
+        let text = "1. Parent\n   1. First\n   2. ****The 14-day plan\n"
+        let view = try await editor(text, focused: false)
+        let marks = try hidden(view)
+        XCTAssertTrue(marks.contains { $0.contains("****") }, "leftover empty bold delimiters stay hidden: \(marks)")
+        assertBytes(view, text)
+    }
+
+    func testEditorZoomScalesTypographyWithoutChangingNoteBytes() async throws {
+        let text = "# Heading\nBody text with `code`\n1. First item\n"
+        let view = try await editor(text, focused: false)
+        let baseBodySize = try font(view, at: "Body").pointSize
+        let baseHeadingSize = try font(view, at: "Heading").pointSize
+        let baseCodeSize = try font(view, at: "code").pointSize
+
+        view.coordinator?.setZoomScale(1.5, in: view)
+        try await settle()
+        XCTAssertGreaterThan(try font(view, at: "Body").pointSize, baseBodySize * 1.35)
+        XCTAssertGreaterThan(try font(view, at: "Heading").pointSize, baseHeadingSize * 1.35)
+        XCTAssertGreaterThan(try font(view, at: "code").pointSize, baseCodeSize * 1.35)
+
+        view.coordinator?.setZoomScale(0.75, in: view)
+        try await settle()
+        XCTAssertLessThan(try font(view, at: "Body").pointSize, baseBodySize * 0.85)
+
+        view.coordinator?.setZoomScale(1.0, in: view)
+        try await settle()
+        XCTAssertEqual(try font(view, at: "Body").pointSize, baseBodySize, accuracy: 0.1)
+        assertBytes(view, text)
     }
 }

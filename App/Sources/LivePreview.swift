@@ -1,5 +1,7 @@
 import BrainNotesKit
+import CoreText
 import Foundation
+import os
 import QuartzCore
 
 #if os(iOS)
@@ -30,6 +32,8 @@ final class LineDecoration: NSObject {
         case checkbox(done: Bool)
         case bullet
         case dashed
+        /// A numbered list marker (`1.`, `12.`, `4)`) drawn directly in its marker slot so line 1 and wrapped lines share exact alignment.
+        case numbered(label: String, slotWidth: CGFloat, headingLevel: Int)
         case quote
         case rule
         /// The band behind fenced code, with its round corners at the two ends.
@@ -38,28 +42,42 @@ final class LineDecoration: NSObject {
         case tableAnchor
         /// Later table lines: collapsed, since the grid above already shows them.
         case tableHidden
+        /// Disclosure chevron in front of a foldable ATX heading (`▸` collapsed / `▾` expanded).
+        case headingDisclosure(collapsed: Bool)
+        /// A paragraph inside a collapsed heading section: zero height, skipped in drawing (bytes stay untouched).
+        case foldedLine
     }
 
     let kind: Kind
     let rightToLeft: Bool
     /// From the paragraph's leading edge to the glyph.
     let lead: CGFloat
+    /// Editor zoom multiplier (`1.0` = default).
+    let scale: CGFloat
 
-    init(kind: Kind, rightToLeft: Bool, lead: CGFloat) {
+    init(kind: Kind, rightToLeft: Bool, lead: CGFloat, scale: CGFloat = 1.0) {
         self.kind = kind
         self.rightToLeft = rightToLeft
         self.lead = lead
+        self.scale = scale
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? LineDecoration else { return false }
-        return kind == other.kind && rightToLeft == other.rightToLeft && lead == other.lead
+        return kind == other.kind && rightToLeft == other.rightToLeft && lead == other.lead && abs(scale - other.scale) < 0.001
     }
 
-    override var hash: Int { Int(lead) &* 31 &+ (rightToLeft ? 1 : 0) }
+    override var hash: Int {
+        var h = Int(lead) &* 31 &+ (rightToLeft ? 1 : 0)
+        h = h &* 31 &+ Int((scale * 100).rounded())
+        return h
+    }
 
     /// A table's source, hidden behind its grid.
     var isTable: Bool { kind == .tableAnchor || kind == .tableHidden }
+
+    /// Any paragraph whose text is hidden from TextKit drawing (tables and folded heading bodies).
+    var isHiddenLine: Bool { isTable || kind == .foldedLine }
 }
 
 enum LivePreviewMetrics {
@@ -67,7 +85,14 @@ enum LivePreviewMetrics {
     static let levelIndent: CGFloat = 20
     /// The room a checkbox or a bullet takes in front of its text.
     static let markerSlot: CGFloat = 26
+    /// Leading slot for a foldable heading's disclosure chevron (`▸` / `▾`).
+    static let headingDisclosureSlot: CGFloat = 20
     static let quoteIndent: CGFloat = 14
+
+    static func levelIndent(scale: CGFloat) -> CGFloat { abs(scale - 1.0) < 0.001 ? levelIndent : round(levelIndent * scale) }
+    static func markerSlot(scale: CGFloat) -> CGFloat { abs(scale - 1.0) < 0.001 ? markerSlot : round(markerSlot * scale) }
+    static func headingDisclosureSlot(scale: CGFloat) -> CGFloat { abs(scale - 1.0) < 0.001 ? headingDisclosureSlot : round(headingDisclosureSlot * scale) }
+    static func quoteIndent(scale: CGFloat) -> CGFloat { abs(scale - 1.0) < 0.001 ? quoteIndent : round(quoteIndent * scale) }
 }
 
 extension PlatformColor {
@@ -154,19 +179,113 @@ enum MarkdownStyler {
         var revealed: NSRange?
         /// Off while VoiceOver runs: what it reads and where the caret stops are then what is on screen.
         var hidesMarks = true
+        /// Device-local editor zoom multiplier (`0.75...2.50`, `1.0` default).
+        var zoomScale: CGFloat = 1.0
+        /// Scanned ATX heading sections in document order (device-local visual folding only).
+        var headingSections: [HeadingSection] = []
+        /// UTF-16 start offsets of currently collapsed headings (never written to the `.md` file).
+        var collapsedHeadings: Set<Int> = []
+        /// Merged, sorted, disjoint UTF-16 ranges hidden by `collapsedHeadings` (empty when VoiceOver disables `hidesMarks`).
+        var foldedRanges: [NSRange] = []
 
         func shows(_ paragraph: NSRange) -> Bool {
             !hidesMarks
         }
+
+        func isFolded(_ location: Int) -> Bool {
+            guard hidesMarks, !foldedRanges.isEmpty else { return false }
+            return HeadingSections.isFolded(location: location, in: foldedRanges)
+        }
+
+        /// Returns `true` if the paragraph at `paragraphStart` is a collapsed foldable heading, `false` if expanded, or `nil` if not foldable.
+        func foldableHeadingState(at paragraphStart: Int) -> Bool? {
+            guard hidesMarks, !headingSections.isEmpty else { return nil }
+            guard let section = HeadingSections.section(startingAt: paragraphStart, in: headingSections),
+                  section.isFoldable else { return nil }
+            return collapsedHeadings.contains(paragraphStart)
+        }
+    }
+
+    /// Scales a system font by `scale`, returning the original font directly at `1.0`.
+    fileprivate static func scaledFont(_ font: PlatformFont, by scale: CGFloat) -> PlatformFont {
+        guard abs(scale - 1.0) >= 0.001 else { return font }
+        let targetSize = max(8, (font.pointSize * scale * 2).rounded() / 2)
+        #if os(iOS)
+        return UIFont(descriptor: font.fontDescriptor, size: targetSize)
+        #else
+        return NSFont(descriptor: font.fontDescriptor, size: targetSize) ?? font
+        #endif
+    }
+
+    private struct FontBox: @unchecked Sendable {
+        let font: PlatformFont
+    }
+
+    /// Thread-safe cache of monospaced-digit fonts for drawn numbered-list slot labels (`1.`, `4.`, `10.`).
+    private static let numberFontCache = OSAllocatedUnfairLock(initialState: [Int: FontBox]())
+
+    fileprivate static func numberFont(level: Int, scale: CGFloat) -> PlatformFont {
+        let style: PlatformFont.TextStyle = level == 0 ? .body : level == 1 ? .title1 : level == 2 ? .title2 : level == 3 ? .title3 : .headline
+        let basePointSize = PlatformFont.preferredFont(forTextStyle: style).pointSize
+        let size = abs(scale - 1.0) < 0.001 ? basePointSize : max(8, (basePointSize * scale * 2).rounded() / 2)
+        let key = Int((size * 2).rounded()) &* 2 &+ (level > 0 ? 1 : 0)
+        return numberFontCache.withLock { cache -> FontBox in
+            if let cached = cache[key] { return cached }
+            let box = FontBox(font: PlatformFont.monospacedDigitSystemFont(ofSize: size, weight: level > 0 ? .bold : .regular))
+            cache[key] = box
+            return box
+        }.font
     }
 
     /// Fonts and colours for one pass.
     fileprivate final class Palette {
-        let body = PlatformFont.preferredFont(forTextStyle: .body)
+        let scale: CGFloat
+        let body: PlatformFont
         lazy var hidden = PlatformFont.systemFont(ofSize: 0.01)
         lazy var code = PlatformFont.monospacedSystemFont(ofSize: body.pointSize * 0.94, weight: .regular)
+        lazy var hiddenMarkAttributes: [NSAttributedString.Key: Any] = [.font: hidden, .foregroundColor: PlatformColor.clear, .bnHiddenMark: true]
+        lazy var shownMarkAttributes: [NSAttributedString.Key: Any] = [.foregroundColor: PlatformColor.bnMark]
+        lazy var codeSpanAttributes: [NSAttributedString.Key: Any] = [.font: code, .backgroundColor: PlatformColor.bnCodeFill]
+        lazy var foldedParagraphAttributes: [NSAttributedString.Key: Any] = {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byClipping
+            style.minimumLineHeight = 0.01
+            style.maximumLineHeight = 0.01
+            style.paragraphSpacing = 0
+            style.paragraphSpacingBefore = 0
+            return [
+                .font: hidden,
+                .foregroundColor: PlatformColor.clear,
+                .bnHiddenMark: true,
+                .paragraphStyle: style,
+                .bnLineDecoration: LineDecoration(kind: .foldedLine, rightToLeft: false, lead: 0),
+            ]
+        }()
         private var fonts: [Int: PlatformFont] = [:]
+        private var numFonts: [Int: PlatformFont] = [:]
         private var markerWidths: [String: CGFloat] = [:]
+        private var baseNumberSlots: [Int: CGFloat] = [:]
+        var lookCache: [LookKey: [NSAttributedString.Key: Any]] = [:]
+
+        init(scale: CGFloat = 1.0) {
+            self.scale = scale
+            self.body = MarkdownStyler.scaledFont(PlatformFont.preferredFont(forTextStyle: .body), by: scale)
+        }
+
+        func numberFont(level: Int) -> PlatformFont {
+            if let known = numFonts[level] { return known }
+            let base = font(level: level)
+            let nf = PlatformFont.monospacedDigitSystemFont(ofSize: base.pointSize, weight: level > 0 ? .bold : .regular)
+            numFonts[level] = nf
+            return nf
+        }
+
+        func baseNumberSlot(level: Int, minSlot: CGFloat) -> CGFloat {
+            if let known = baseNumberSlots[level] { return known }
+            let slot = max(minSlot, width(ofMarker: "00. ", in: numberFont(level: level)))
+            baseNumberSlots[level] = slot
+            return slot
+        }
 
         /// How wide a number's marker is, `12. ` with its space, in a font.
         func width(ofMarker marker: String, in font: PlatformFont) -> CGFloat {
@@ -186,7 +305,7 @@ enum MarkdownStyler {
                 base = body
             } else {
                 let style: PlatformFont.TextStyle = level == 1 ? .title1 : level == 2 ? .title2 : level == 3 ? .title3 : .headline
-                base = Self.with(PlatformFont.preferredFont(forTextStyle: style), bold: true, italic: false)
+                base = Self.with(MarkdownStyler.scaledFont(PlatformFont.preferredFont(forTextStyle: style), by: scale), bold: true, italic: false)
             }
             let font = Self.with(base, bold: bold, italic: italic)
             fonts[key] = font
@@ -242,23 +361,58 @@ enum MarkdownStyler {
         }
     }
 
+    fileprivate struct LookKey: Hashable {
+        enum Kind: Hashable {
+            case plain(Int)
+            case heading(Int, disclosure: Int)
+            case bullet(level: Int, dashed: Bool, heading: Int)
+            case task(done: Bool, level: Int, heading: Int)
+            case quote(heading: Int)
+            case rule
+            case fence(FencedCode.Role)
+            case code
+        }
+        let kind: Kind
+        let rtl: Bool
+        let shown: Bool
+    }
+
+    private static func lookAttributes(of line: MarkdownInline.Line, units: [UInt16], role: FencedCode.Role, rightToLeft rtl: Bool, shown: Bool, headingCollapsed: Bool? = nil, palette: Palette) -> [NSAttributedString.Key: Any] {
+        let key: LookKey?
+        switch line.block {
+        case .plain: key = LookKey(kind: .plain(line.plainIndentLevel), rtl: rtl, shown: shown)
+        case let .heading(n):
+            let disclosure = headingCollapsed.map { $0 ? 2 : 1 } ?? 0
+            key = LookKey(kind: .heading(n, disclosure: disclosure), rtl: rtl, shown: shown)
+        case let .bullet(level): key = LookKey(kind: .bullet(level: level, dashed: line.isDashedBullet, heading: line.headingLevel), rtl: rtl, shown: shown)
+        case let .task(done, level, _): key = LookKey(kind: .task(done: done, level: level, heading: line.headingLevel), rtl: rtl, shown: shown)
+        case .quote: key = LookKey(kind: .quote(heading: line.headingLevel), rtl: rtl, shown: shown)
+        case .rule: key = LookKey(kind: .rule, rtl: rtl, shown: shown)
+        case .fence: key = LookKey(kind: .fence(role), rtl: rtl, shown: shown)
+        case .code: key = LookKey(kind: .code, rtl: rtl, shown: shown)
+        case .numbered: key = nil
+        }
+        if let key, let cached = palette.lookCache[key] { return cached }
+        let attrs = look(of: line, units: units, role: role, rightToLeft: rtl, shown: shown, headingCollapsed: headingCollapsed, palette: palette).attributes
+        if let key { palette.lookCache[key] = attrs }
+        return attrs
+    }
+
     /// The look a paragraph's text has, before its spans.
     private struct Look {
         var font: PlatformFont
         var color: PlatformColor
         var style: NSParagraphStyle
         var decoration: LineDecoration?
-        /// What the space behind a number needs to be wider by, so that the text of the items lines up.
-        var numberGap: CGFloat = 0
 
         var attributes: [NSAttributedString.Key: Any] {
-            var out: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
+            var out: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style.copy()]
             if let decoration { out[.bnLineDecoration] = decoration }
             return out
         }
     }
 
-    private static func look(of line: MarkdownInline.Line, units: [UInt16], role: FencedCode.Role, rightToLeft rtl: Bool, shown: Bool, palette: Palette) -> Look {
+    private static func look(of line: MarkdownInline.Line, units: [UInt16], role: FencedCode.Role, rightToLeft rtl: Bool, shown: Bool, headingCollapsed: Bool? = nil, palette: Palette) -> Look {
         let style = NSMutableParagraphStyle()
         style.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
         style.alignment = rtl ? .right : .left
@@ -266,14 +420,16 @@ enum MarkdownStyler {
         var font = line.headingLevel > 0 ? palette.font(level: line.headingLevel) : palette.body
         var color = PlatformColor.bnText
         var decoration: LineDecoration?
-        var numberGap: CGFloat = 0
         // A line whose text is all hidden marks would otherwise have no height at all.
         var hasHiddenMarker = false
+        let levelIndent = LivePreviewMetrics.levelIndent(scale: palette.scale)
+        let baseSlot = LivePreviewMetrics.markerSlot(scale: palette.scale)
+        let quoteIndent = LivePreviewMetrics.quoteIndent(scale: palette.scale)
 
         switch line.block {
         case .plain:
             if line.plainIndentLevel > 0 {
-                let lead = CGFloat(line.plainIndentLevel) * LivePreviewMetrics.levelIndent
+                let lead = CGFloat(line.plainIndentLevel) * levelIndent
                 style.headIndent = lead
                 if !shown {
                     style.firstLineHeadIndent = lead
@@ -281,51 +437,76 @@ enum MarkdownStyler {
                 }
             }
         case let .numbered(marker, level):
-            // The number is text, so it has no slot of its own to sit in. Its space stretches to one, room for two digits,
-            // so that the text of the items lines up, and wrapped lines hang under that text. Longer numbers take what they need.
-            let text = String(decoding: units[marker.location..<NSMaxRange(marker)], as: UTF16.self)
-            let width = palette.width(ofMarker: text, in: font)
-            let slot = max(LivePreviewMetrics.markerSlot, palette.width(ofMarker: "00. ", in: font), width)
-            let lead = CGFloat(level) * LivePreviewMetrics.levelIndent
+            // Draw the number in its own slot (matching bullets & tasks) so line 1 and wrapped lines share exact
+            // `firstLineHeadIndent == headIndent` alignment without TextKit 2 kerning or proportional-digit drift.
+            let markerEnd = NSMaxRange(marker)
+            let labelEnd = (markerEnd > marker.location && units[markerEnd - 1] == 0x20) ? (markerEnd - 1) : markerEnd
+            let label = String(decoding: units[marker.location..<labelEnd], as: UTF16.self)
+            let baseNumberSlot = palette.baseNumberSlot(level: line.headingLevel, minSlot: baseSlot)
+            let slot: CGFloat
+            if labelEnd - marker.location <= 3 {
+                // 1- and 2-digit markers (`1.`..`99.`) use monospaced digits and always fit in `"00. "`.
+                slot = baseNumberSlot
+            } else {
+                let rawMarker = String(decoding: units[marker.location..<markerEnd], as: UTF16.self)
+                slot = max(baseNumberSlot, palette.width(ofMarker: rawMarker, in: palette.numberFont(level: line.headingLevel)))
+            }
+            let lead = CGFloat(level) * levelIndent
             style.headIndent = lead + slot
-            if !shown { style.firstLineHeadIndent = lead }
-            numberGap = slot - width
-        case .heading:
-            hasHiddenMarker = !shown
-        case let .bullet(level):
-            let lead = CGFloat(level) * LivePreviewMetrics.levelIndent
-            style.headIndent = lead + LivePreviewMetrics.markerSlot
             if !shown {
                 style.firstLineHeadIndent = style.headIndent
-                decoration = LineDecoration(kind: line.isDashedBullet ? .dashed : .bullet, rightToLeft: rtl, lead: lead)
+                decoration = LineDecoration(
+                    kind: .numbered(label: label, slotWidth: slot, headingLevel: line.headingLevel),
+                    rightToLeft: rtl,
+                    lead: lead,
+                    scale: palette.scale
+                )
+                hasHiddenMarker = true
+            } else {
+                style.firstLineHeadIndent = lead
+            }
+        case .heading:
+            hasHiddenMarker = !shown
+            if !shown, let collapsed = headingCollapsed {
+                let slot = LivePreviewMetrics.headingDisclosureSlot(scale: palette.scale)
+                style.firstLineHeadIndent = slot
+                style.headIndent = slot
+                decoration = LineDecoration(kind: .headingDisclosure(collapsed: collapsed), rightToLeft: rtl, lead: 0, scale: palette.scale)
+            }
+        case let .bullet(level):
+            let lead = CGFloat(level) * levelIndent
+            style.headIndent = lead + baseSlot
+            if !shown {
+                style.firstLineHeadIndent = style.headIndent
+                decoration = LineDecoration(kind: line.isDashedBullet ? .dashed : .bullet, rightToLeft: rtl, lead: lead, scale: palette.scale)
                 hasHiddenMarker = true
             }
         case let .task(done, level, _):
-            let lead = CGFloat(level) * LivePreviewMetrics.levelIndent
-            style.headIndent = lead + LivePreviewMetrics.markerSlot
+            let lead = CGFloat(level) * levelIndent
+            style.headIndent = lead + baseSlot
             if !shown {
                 style.firstLineHeadIndent = style.headIndent
-                decoration = LineDecoration(kind: .checkbox(done: done), rightToLeft: rtl, lead: lead)
+                decoration = LineDecoration(kind: .checkbox(done: done), rightToLeft: rtl, lead: lead, scale: palette.scale)
                 hasHiddenMarker = true
             }
         case .quote:
             color = .bnSecondary
             if !shown {
-                style.firstLineHeadIndent = LivePreviewMetrics.quoteIndent
-                style.headIndent = LivePreviewMetrics.quoteIndent
-                decoration = LineDecoration(kind: .quote, rightToLeft: rtl, lead: 0)
+                style.firstLineHeadIndent = quoteIndent
+                style.headIndent = quoteIndent
+                decoration = LineDecoration(kind: .quote, rightToLeft: rtl, lead: 0, scale: palette.scale)
                 hasHiddenMarker = true
             }
         case .rule:
             if !shown {
-                decoration = LineDecoration(kind: .rule, rightToLeft: rtl, lead: 0)
+                decoration = LineDecoration(kind: .rule, rightToLeft: rtl, lead: 0, scale: palette.scale)
                 hasHiddenMarker = true
             }
         case .fence:
             font = palette.code
             style.paragraphSpacing = 0
             let kind: LineDecoration.Kind = role == .opening ? .codeFirst : role == .closing ? .codeLast : .codeMiddle
-            decoration = LineDecoration(kind: kind, rightToLeft: false, lead: 0)
+            decoration = LineDecoration(kind: kind, rightToLeft: false, lead: 0, scale: palette.scale)
             if !shown {
                 style.minimumLineHeight = 8
                 style.maximumLineHeight = 8
@@ -333,12 +514,12 @@ enum MarkdownStyler {
         case .code:
             font = palette.code
             style.paragraphSpacing = 0
-            decoration = LineDecoration(kind: .codeMiddle, rightToLeft: rtl, lead: 0)
+            decoration = LineDecoration(kind: .codeMiddle, rightToLeft: rtl, lead: 0, scale: palette.scale)
         }
         if hasHiddenMarker {
             style.minimumLineHeight = ceil(lineHeight(of: font))
         }
-        return Look(font: font, color: color, style: style, decoration: decoration, numberGap: numberGap)
+        return Look(font: font, color: color, style: style, decoration: decoration)
     }
 
     fileprivate static func lineHeight(of font: PlatformFont) -> CGFloat {
@@ -355,22 +536,30 @@ enum MarkdownStyler {
         guard ns.length > 0 else { return }
         let clamped = NSRange(location: min(range.location, ns.length), length: min(range.length, ns.length - min(range.location, ns.length)))
         let whole = ns.paragraphRange(for: clamped)
-        let palette = Palette()
+        let palette = Palette(scale: context.zoomScale)
         storage.beginEditing()
         ns.enumerateSubstrings(in: whole, options: [.byParagraphs, .substringNotRequired]) { _, paragraph, enclosing, _ in
+            if context.isFolded(paragraph.location) {
+                storage.setAttributes(palette.foldedParagraphAttributes, range: enclosing)
+                return
+            }
             var units = [UInt16](repeating: 0, count: paragraph.length)
             ns.getCharacters(&units, range: paragraph)
             let role = context.fences.role(ofParagraphAt: paragraph.location)
             let mono = context.fences.isMonostyled(at: paragraph.location)
             let line = MarkdownInline.line(units: units, fence: role, monostyled: mono)
-            let rtl = isRightToLeft(units, line: line, role: role, monostyled: mono, at: paragraph.location, in: ns)
+            let marks = line.marks
+            let rtl = isRightToLeft(units, line: line, marks: marks, role: role, monostyled: mono, at: paragraph.location, in: ns)
             let shown = context.shows(enclosing)
-            let look = look(of: line, units: units, role: role, rightToLeft: rtl, shown: shown, palette: palette)
-            storage.setAttributes(look.attributes, range: enclosing)
-            if look.numberGap > 0, case let .numbered(marker, _) = line.block {
-                storage.addAttribute(.kern, value: look.numberGap, range: NSRange(location: paragraph.location + NSMaxRange(marker) - 1, length: 1))
+            let headingCollapsed: Bool?
+            if case .heading = line.block {
+                headingCollapsed = context.foldableHeadingState(at: paragraph.location)
+            } else {
+                headingCollapsed = nil
             }
-            applySpans(of: line, units: units, level: line.headingLevel, to: storage, at: paragraph.location, shown: shown, palette: palette)
+            let attrs = lookAttributes(of: line, units: units, role: role, rightToLeft: rtl, shown: shown, headingCollapsed: headingCollapsed, palette: palette)
+            storage.setAttributes(attrs, range: enclosing)
+            applySpans(of: line, units: units, marks: marks, level: line.headingLevel, to: storage, at: paragraph.location, shown: shown, palette: palette)
         }
         hideTables(storage, in: whole, context: context, palette: palette)
         storage.endEditing()
@@ -378,9 +567,11 @@ enum MarkdownStyler {
 
     /// A paragraph's direction. Tagged code reads left to right, even inside a Hebrew note; bare Monostyled blocks follow
     /// natural direction like Apple Notes. A list item with no text yet takes the direction of the item above it.
-    static func isRightToLeft(_ units: [UInt16], line: MarkdownInline.Line, role: FencedCode.Role, monostyled: Bool = false, at start: Int, in ns: NSString) -> Bool {
+    static func isRightToLeft(_ units: [UInt16], line: MarkdownInline.Line, marks: [NSRange]? = nil, role: FencedCode.Role, monostyled: Bool = false, at start: Int, in ns: NSString) -> Bool {
         guard role == .none || (role == .inside && monostyled) else { return false }
-        guard isEmptyItem(line, units: units) else { return MarkdownEdits.isRightToLeft(paragraph: String(decoding: units, as: UTF16.self)) }
+        guard isEmptyItem(line, units: units) else {
+            return MarkdownEdits.isRightToLeft(units: units, line: line, marks: marks ?? line.marks)
+        }
         var at = start
         // No further than anyone is writing a list of empty items.
         for _ in 0..<32 where at > 0 {
@@ -388,8 +579,9 @@ enum MarkdownStyler {
             ns.getParagraphStart(&previous, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: at - 1, length: 0))
             var above = [UInt16](repeating: 0, count: contentsEnd - previous)
             ns.getCharacters(&above, range: NSRange(location: previous, length: contentsEnd - previous))
-            guard isEmptyItem(MarkdownInline.line(units: above), units: above) else {
-                return MarkdownEdits.isRightToLeft(paragraph: String(decoding: above, as: UTF16.self))
+            let aboveLine = MarkdownInline.line(units: above)
+            guard isEmptyItem(aboveLine, units: above) else {
+                return MarkdownEdits.isRightToLeft(units: above, line: aboveLine, marks: aboveLine.marks)
             }
             at = previous
         }
@@ -404,11 +596,16 @@ enum MarkdownStyler {
         }
     }
 
-    fileprivate static func applySpans(of line: MarkdownInline.Line, units: [UInt16], level: Int, to storage: NSMutableAttributedString, at start: Int, shown: Bool, palette: Palette) {
+    fileprivate static func applySpans(of line: MarkdownInline.Line, units: [UInt16], marks: [NSRange]? = nil, level: Int, to storage: NSMutableAttributedString, at start: Int, shown: Bool, palette: Palette) {
         let length = units.count
         func absolute(_ r: NSRange) -> NSRange { NSRange(location: start + r.location, length: r.length) }
         if case let .numbered(marker, _) = line.block {
-            storage.addAttribute(.foregroundColor, value: PlatformColor.bnSecondary, range: absolute(marker))
+            let r = absolute(marker)
+            if shown {
+                storage.addAttribute(.foregroundColor, value: PlatformColor.bnSecondary, range: r)
+            } else {
+                storage.addAttributes(palette.hiddenMarkAttributes, range: r)
+            }
         }
 
         if !line.spans.isEmpty {
@@ -458,7 +655,7 @@ enum MarkdownStyler {
                 case let .highlight(color):
                     storage.addAttribute(.backgroundColor, value: PlatformColor.bnHighlightFill(color), range: content)
                 case .code:
-                    storage.addAttributes([.font: palette.code, .backgroundColor: PlatformColor.bnCodeFill], range: content)
+                    storage.addAttributes(palette.codeSpanAttributes, range: content)
                 case let .wikiLink(target):
                     storage.addAttributes([
                         .foregroundColor: PlatformColor.bnAccent,
@@ -484,12 +681,12 @@ enum MarkdownStyler {
             }
         }
 
-        for range in line.marks {
+        for range in (marks ?? line.marks) {
             let r = absolute(range)
             if shown {
-                storage.addAttribute(.foregroundColor, value: PlatformColor.bnMark, range: r)
+                storage.addAttributes(palette.shownMarkAttributes, range: r)
             } else {
-                storage.addAttributes([.font: palette.hidden, .foregroundColor: PlatformColor.clear, .bnHiddenMark: true], range: r)
+                storage.addAttributes(palette.hiddenMarkAttributes, range: r)
             }
         }
     }
@@ -501,6 +698,7 @@ enum MarkdownStyler {
         guard !context.tables.isEmpty else { return }
         let ns = storage.string as NSString
         for span in context.tables {
+            if context.isFolded(span.range.location) { continue }
             let touched = NSIntersectionRange(span.range, whole)
             guard touched.length > 0 else { continue }
             var at = touched.location
@@ -530,8 +728,9 @@ enum MarkdownStyler {
     }
 
     /// What the styling reserves for a table when no grid has said yet.
-    static func estimatedTableHeight(_ table: MarkdownTable) -> CGFloat {
-        let row = ceil(lineHeight(of: PlatformFont.preferredFont(forTextStyle: .body))) + 2 * TableGridMetrics.cellPaddingY
+    static func estimatedTableHeight(_ table: MarkdownTable, scale: CGFloat = 1.0) -> CGFloat {
+        let body = scaledFont(PlatformFont.preferredFont(forTextStyle: .body), by: scale)
+        let row = ceil(lineHeight(of: body)) + 2 * TableGridMetrics.cellPaddingY
         return row * CGFloat(table.gridRowCount) + TableGridMetrics.marginAbove + TableGridMetrics.marginBelow
     }
 
@@ -539,10 +738,11 @@ enum MarkdownStyler {
     /// reads like the text around it.
     @MainActor
     final class CellPainter {
-        private let palette = Palette()
+        private let palette: Palette
         private let header: PlatformFont
 
-        init() {
+        init(scale: CGFloat = 1.0) {
+            palette = Palette(scale: scale)
             header = PlatformFont.systemFont(ofSize: palette.body.pointSize, weight: .semibold)
         }
 
@@ -584,13 +784,17 @@ enum MarkdownStyler {
 
     /// Typing attributes for a paragraph: its plain look, so that what is typed next to a mark is neither dim nor hidden,
     /// also during a composition, when nothing is restyled.
-    static func typing(forParagraph units: [UInt16], role: FencedCode.Role, monostyled: Bool = false, rightToLeft: Bool, shown: Bool = false) -> [NSAttributedString.Key: Any] {
+    static func typing(forParagraph units: [UInt16], role: FencedCode.Role, monostyled: Bool = false, rightToLeft: Bool, shown: Bool = false, headingCollapsed: Bool? = nil, scale: CGFloat = 1.0) -> [NSAttributedString.Key: Any] {
         let line = MarkdownInline.line(units: units, fence: role, monostyled: monostyled)
-        return look(of: line, units: units, role: role, rightToLeft: rightToLeft, shown: shown, palette: Palette()).attributes
+        return look(of: line, units: units, role: role, rightToLeft: rightToLeft, shown: shown, headingCollapsed: headingCollapsed, palette: Palette(scale: scale)).attributes
     }
 
     /// Typing attributes for an empty note.
-    static var typing: [NSAttributedString.Key: Any] { typing(forParagraph: [], role: .none, rightToLeft: false) }
+    static func typing(scale: CGFloat = 1.0) -> [NSAttributedString.Key: Any] {
+        typing(forParagraph: [], role: .none, rightToLeft: false, scale: scale)
+    }
+
+    static var typing: [NSAttributedString.Key: Any] { typing(scale: 1.0) }
 }
 
 // MARK: - the drawn part
@@ -611,23 +815,24 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         guard let decoration else { return super.renderingSurfaceBounds }
         // Nothing to draw, and a surface as tall as the grid would be memory for no pixels.
-        if decoration.isTable { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        if decoration.isHiddenLine { return CGRect(x: 0, y: 0, width: 1, height: 1) }
         return super.renderingSurfaceBounds.union(CGRect(x: containerLeft, y: 0, width: containerWidth, height: layoutFragmentFrame.height))
     }
 
     /// The first line's slot in front of its text, in this fragment's coordinates.
-    func markerSlot(lead: CGFloat, rightToLeft: Bool) -> CGRect {
+    func markerSlot(lead: CGFloat, rightToLeft: Bool, scale: CGFloat = 1.0, slotWidth: CGFloat? = nil) -> CGRect {
         let line = textLineFragments.first
         let height = line?.typographicBounds.height ?? layoutFragmentFrame.height
         let top = line?.typographicBounds.minY ?? 0
+        let width = slotWidth ?? LivePreviewMetrics.markerSlot(scale: scale)
         let x = rightToLeft
-            ? containerLeft + containerWidth - padding - lead - LivePreviewMetrics.markerSlot
+            ? containerLeft + containerWidth - padding - lead - width
             : containerLeft + padding + lead
-        return CGRect(x: x, y: top, width: LivePreviewMetrics.markerSlot, height: height)
+        return CGRect(x: x, y: top, width: width, height: height)
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
-        if decoration?.isTable == true { return }
+        if decoration?.isHiddenLine == true { return }
         if let decoration {
             context.saveGState()
             context.translateBy(x: point.x, y: point.y)
@@ -638,26 +843,34 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
     }
 
     private func drawDecoration(_ decoration: LineDecoration, in context: CGContext) {
+        let scale = decoration.scale
         switch decoration.kind {
         case let .checkbox(done):
-            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft)
-            drawCheckbox(done: done, at: glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: checkboxSize / 2 + 6), context)
+            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft, scale: scale)
+            let size = checkboxSize(scale: scale)
+            drawCheckbox(done: done, size: size, at: glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: size / 2 + 6 * scale), context)
         case .bullet:
-            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft)
-            let size: CGFloat = 5.5
-            let center = glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: 12)
+            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft, scale: scale)
+            let size: CGFloat = 5.5 * scale
+            let center = glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: 12 * scale)
             context.setFillColor(PlatformColor.bnSecondary.cgColor)
             context.fillEllipse(in: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
         case .dashed:
-            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft)
-            let center = glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: 12)
+            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft, scale: scale)
+            let center = glyphCenter(in: slot, rightToLeft: decoration.rightToLeft, inset: 12 * scale)
             context.setFillColor(PlatformColor.bnSecondary.cgColor)
-            context.fill(CGRect(x: center.x - 4, y: center.y - 0.8, width: 8, height: 1.6))
+            let w = 8 * scale, h = 1.6 * scale
+            context.fill(CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h))
+        case let .numbered(label, slotWidth, headingLevel):
+            let slot = markerSlot(lead: decoration.lead, rightToLeft: decoration.rightToLeft, scale: scale, slotWidth: slotWidth)
+            drawNumberedLabel(label, headingLevel: headingLevel, scale: scale, in: slot, rightToLeft: decoration.rightToLeft, context: context)
         case .quote:
+            guard layoutFragmentFrame.height > 2 else { break }
             let x = decoration.rightToLeft ? containerLeft + containerWidth - padding - 3 : containerLeft + padding
             context.setFillColor(PlatformColor.bnAccent.cgColor)
             let bar = CGRect(x: x, y: 1, width: 3, height: layoutFragmentFrame.height - 2)
-            context.addPath(CGPath(roundedRect: bar, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+            let r = min(1.5, bar.height / 2)
+            context.addPath(CGPath(roundedRect: bar, cornerWidth: r, cornerHeight: r, transform: nil))
             context.fillPath()
         case .rule:
             let y = (textLineFragments.first?.typographicBounds.height ?? layoutFragmentFrame.height) / 2
@@ -665,12 +878,70 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
             context.fill(CGRect(x: containerLeft + padding, y: y, width: containerWidth - 2 * padding, height: 1))
         case .codeFirst, .codeMiddle, .codeLast:
             drawCodeBand(decoration.kind, in: context)
-        case .tableAnchor, .tableHidden:
+        case let .headingDisclosure(collapsed):
+            let slotWidth = LivePreviewMetrics.headingDisclosureSlot(scale: scale)
+            let slot = markerSlot(lead: 0, rightToLeft: decoration.rightToLeft, scale: scale, slotWidth: slotWidth)
+            drawHeadingDisclosure(collapsed: collapsed, rightToLeft: decoration.rightToLeft, scale: scale, in: slot, context: context)
+        case .tableAnchor, .tableHidden, .foldedLine:
             break
         }
     }
 
-    private var checkboxSize: CGFloat { ceil(PlatformFont.preferredFont(forTextStyle: .body).pointSize * 1.05) }
+    private func drawHeadingDisclosure(collapsed: Bool, rightToLeft: Bool, scale: CGFloat, in slot: CGRect, context: CGContext) {
+        let center = CGPoint(x: slot.midX, y: slot.midY + 0.5 * scale)
+        let arm = 3.6 * scale
+        let depth = 2.6 * scale
+        context.setStrokeColor((collapsed ? PlatformColor.bnAccent : PlatformColor.bnSecondary).cgColor)
+        context.setLineWidth(max(1.5, 1.7 * scale))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        if collapsed {
+            if rightToLeft {
+                context.move(to: CGPoint(x: center.x + depth * 0.55, y: center.y - arm))
+                context.addLine(to: CGPoint(x: center.x - depth * 0.85, y: center.y))
+                context.addLine(to: CGPoint(x: center.x + depth * 0.55, y: center.y + arm))
+            } else {
+                context.move(to: CGPoint(x: center.x - depth * 0.55, y: center.y - arm))
+                context.addLine(to: CGPoint(x: center.x + depth * 0.85, y: center.y))
+                context.addLine(to: CGPoint(x: center.x - depth * 0.55, y: center.y + arm))
+            }
+        } else {
+            context.move(to: CGPoint(x: center.x - arm, y: center.y - depth * 0.55))
+            context.addLine(to: CGPoint(x: center.x, y: center.y + depth * 0.85))
+            context.addLine(to: CGPoint(x: center.x + arm, y: center.y - depth * 0.55))
+        }
+        context.strokePath()
+    }
+
+    private func checkboxSize(scale: CGFloat) -> CGFloat {
+        ceil(PlatformFont.preferredFont(forTextStyle: .body).pointSize * scale * 1.05)
+    }
+
+    private func drawNumberedLabel(_ label: String, headingLevel: Int, scale: CGFloat, in slot: CGRect, rightToLeft: Bool, context: CGContext) {
+        let font = MarkdownStyler.numberFont(level: headingLevel, scale: scale)
+        let displayText = rightToLeft ? ("\u{200F}" + label) : label
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: PlatformColor.bnSecondary,
+        ]
+        let attrStr = NSAttributedString(string: displayText, attributes: attrs)
+        let ctLine = CTLineCreateWithAttributedString(attrStr)
+        let width = CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+        let x = rightToLeft ? (slot.maxX - width) : slot.minX
+        let line = textLineFragments.first
+        let baselineY: CGFloat
+        if let line, line.glyphOrigin.y >= font.ascender * 0.6 {
+            baselineY = line.typographicBounds.minY + line.glyphOrigin.y
+        } else {
+            let lh = MarkdownStyler.lineHeight(of: font)
+            baselineY = slot.minY + font.ascender + max(0, (slot.height - lh) / 2)
+        }
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: x, y: baselineY)
+        CTLineDraw(ctLine, context)
+        context.restoreGState()
+    }
 
     /// The middle of a glyph in a slot: `inset` from the slot's text end, on the middle of the first line. Not on the
     /// baseline: a line with no text yet has its baseline in another place.
@@ -678,8 +949,7 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
         CGPoint(x: rightToLeft ? slot.minX + inset : slot.maxX - inset, y: slot.midY)
     }
 
-    private func drawCheckbox(done: Bool, at center: CGPoint, _ context: CGContext) {
-        let size = checkboxSize
+    private func drawCheckbox(done: Bool, size: CGFloat, at center: CGPoint, _ context: CGContext) {
         let circle = CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
         if done {
             context.setFillColor(PlatformColor.bnAccent.cgColor)
@@ -703,6 +973,7 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
         // Not the frame's height: at the end of a note it also holds the empty line after the last line ending.
         let height = textLineFragments.last { $0.characterRange.length > 0 }?.typographicBounds.maxY ?? layoutFragmentFrame.height
         let band = CGRect(x: containerLeft + padding - 4, y: 0, width: containerWidth - 2 * padding + 8, height: height)
+        guard band.width > 0, band.height > 0 else { return }
         let radius: CGFloat = kind == .codeMiddle ? 0 : 7
         context.setFillColor(PlatformColor.bnCodeFill.cgColor)
         guard radius > 0 else { return context.fill(band) }
@@ -710,7 +981,9 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
         let rounded = kind == .codeFirst
             ? CGRect(x: band.minX, y: band.minY, width: band.width, height: band.height + radius)
             : CGRect(x: band.minX, y: band.minY - radius, width: band.width, height: band.height + radius)
-        path.addRoundedRect(in: rounded, cornerWidth: radius, cornerHeight: radius)
+        let cw = min(radius, rounded.width / 2)
+        let ch = min(radius, rounded.height / 2)
+        path.addRoundedRect(in: rounded, cornerWidth: cw, cornerHeight: ch)
         context.saveGState()
         context.clip(to: band)
         context.addPath(path)
@@ -748,6 +1021,16 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
     private var isTypingATable = false
     /// The list of tables changed since the editor's grid last looked.
     private var tablesDidChange = false
+    /// Whether this note has at least one collapsible section heading (`##`..`######`, or `#` below the title).
+    var hasFoldableHeadings: Bool { context.hidesMarks && context.headingSections.contains(where: \.isFoldable) }
+    var hasCollapsedHeadings: Bool { context.hidesMarks && !context.collapsedHeadings.isEmpty }
+    var hasExpandedFoldableHeadings: Bool {
+        context.hidesMarks && context.headingSections.contains { $0.isFoldable && !context.collapsedHeadings.contains($0.headingRange.location) }
+    }
+
+    func isFolded(location: Int) -> Bool {
+        context.isFolded(location)
+    }
     /// The text changed and, by the end of this turn of the run loop, no one has said so. A text view undoing an edit
     /// while a table's cell has the focus doesn't: it isn't the first responder. What is on screen and in the file must
     /// still follow.
@@ -755,10 +1038,11 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
 
     private var ns: NSString { storage.string as NSString }
 
-    init(storage: NSTextStorage, layoutManager: NSTextLayoutManager?, hidesMarks: Bool) {
+    init(storage: NSTextStorage, layoutManager: NSTextLayoutManager?, hidesMarks: Bool, zoomScale: CGFloat = 1.0) {
         self.storage = storage
         self.layoutManager = layoutManager
         context.hidesMarks = hidesMarks
+        context.zoomScale = min(2.5, max(0.75, zoomScale))
         super.init()
         storage.delegate = self
         layoutManager?.delegate = fragments
@@ -769,6 +1053,9 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         dirty = nil
         touchedFence = false
         context.fences = FencedCode(text: ns)
+        context.headingSections = HeadingSections.scan(ns, fences: context.fences)
+        context.collapsedHeadings.removeAll()
+        context.foldedRanges = []
         context.revealed = wanted(selection, focused: focused)
         isTypingATable = false
         context.tables = scannedTables()
@@ -793,7 +1080,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
                 continue
             }
             let rightToLeft = span.table.statedRightToLeft ?? isLineAboveRightToLeft(span.range.location)
-            let height = tableHeight?(span.table, out.count) ?? MarkdownStyler.estimatedTableHeight(span.table)
+            let height = tableHeight?(span.table, out.count) ?? MarkdownStyler.estimatedTableHeight(span.table, scale: context.zoomScale)
             out.append(MarkdownStyler.TableSpan(range: span.range, table: span.table, rightToLeft: rightToLeft, height: height))
         }
         isTypingATable = stillTyping
@@ -876,6 +1163,128 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
     func setHidesMarks(_ hides: Bool) {
         guard hides != context.hidesMarks else { return }
         context.hidesMarks = hides
+        context.foldedRanges = hides ? HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections) : []
+        if !context.tables.isEmpty { tablesDidChange = true }
+        restyleAll()
+    }
+
+    /// Stable keys for currently collapsed headings so device-local fold state survives note switches and sync reloads.
+    func collapsedHeadingKeys() -> Set<String> {
+        guard !context.collapsedHeadings.isEmpty else { return [] }
+        let keyMap = Self.headingKeyMap(in: ns, sections: context.headingSections)
+        return Set(context.collapsedHeadings.compactMap { keyMap[$0] })
+    }
+
+    /// Restores previously collapsed heading keys after a note load or background sync reload without modifying note bytes.
+    func restoreCollapsedHeadingKeys(_ keys: Set<String>, avoiding selection: NSRange) {
+        guard context.hidesMarks, !keys.isEmpty, !context.headingSections.isEmpty else { return }
+        let keyMap = Self.headingKeyMap(in: ns, sections: context.headingSections)
+        var restored: Set<Int> = []
+        for section in context.headingSections where section.isFoldable {
+            if let key = keyMap[section.headingRange.location], keys.contains(key) {
+                restored.insert(section.headingRange.location)
+            }
+        }
+        // Never leave the active selection trapped inside a restored collapsed section.
+        if selection.location != NSNotFound {
+            let hits = HeadingSections.collapsedHeadingsContaining(selection: selection, collapsedStarts: restored, in: context.headingSections)
+            restored.subtract(hits)
+        }
+        guard restored != context.collapsedHeadings else { return }
+        context.collapsedHeadings = restored
+        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: restored, in: context.headingSections)
+        if !context.tables.isEmpty { tablesDidChange = true }
+        restyleAll()
+    }
+
+    private static func headingKeyMap(in ns: NSString, sections: [HeadingSection]) -> [Int: String] {
+        var counts: [String: Int] = [:]
+        var out: [Int: String] = [:]
+        out.reserveCapacity(sections.count)
+        for section in sections where section.isFoldable {
+            let safe = clamped(section.headingContentsRange, to: ns.length)
+            let raw = ns.substring(with: safe).trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = "\(section.level):\(raw)"
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            out[section.headingRange.location] = "\(base)#\(occurrence)"
+        }
+        return out
+    }
+
+    /// Toggles the visual fold state of a foldable heading without touching a single byte of the note.
+    /// Returns whether the fold changed and an optional adjusted caret selection if the caret was inside the newly collapsed body.
+    @discardableResult
+    func toggleHeadingFold(at headingStart: Int, currentSelection: NSRange) -> (toggled: Bool, adjustedSelection: NSRange?) {
+        guard dirty == nil, context.hidesMarks,
+              let section = HeadingSections.section(startingAt: headingStart, in: context.headingSections),
+              section.isFoldable else {
+            return (false, nil)
+        }
+        let willCollapse = !context.collapsedHeadings.contains(headingStart)
+        if willCollapse {
+            context.collapsedHeadings.insert(headingStart)
+        } else {
+            context.collapsedHeadings.remove(headingStart)
+        }
+        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections)
+        let affected = NSUnionRange(section.headingRange, section.bodyRange)
+        MarkdownStyler.style(storage, in: affected, context: context)
+        if !context.tables.isEmpty { tablesDidChange = true }
+
+        var adjusted: NSRange?
+        if willCollapse, section.bodyRange.length > 0, currentSelection.location != NSNotFound {
+            let caretInside = currentSelection.length == 0
+                ? (currentSelection.location >= section.bodyRange.location && currentSelection.location < NSMaxRange(section.bodyRange))
+                : NSIntersectionRange(currentSelection, section.bodyRange).length > 0
+            if caretInside {
+                let target = min(NSMaxRange(section.headingContentsRange), storage.length)
+                adjusted = NSRange(location: target, length: 0)
+            }
+        }
+        return (true, adjusted)
+    }
+
+    /// Expands all currently collapsed sections without modifying note bytes.
+    @discardableResult
+    func expandAllHeadings() -> Bool {
+        guard !context.collapsedHeadings.isEmpty else { return false }
+        context.collapsedHeadings.removeAll()
+        context.foldedRanges = []
+        if !context.tables.isEmpty { tablesDidChange = true }
+        restyleAll()
+        return true
+    }
+
+    /// Collapses every foldable heading in the note without modifying note bytes.
+    /// If the current selection sits inside a folded body, returns an adjusted caret at the end of its outermost heading.
+    @discardableResult
+    func collapseAllHeadings(currentSelection: NSRange) -> (changed: Bool, adjustedSelection: NSRange?) {
+        guard dirty == nil, context.hidesMarks else { return (false, nil) }
+        let all = Set(context.headingSections.filter(\.isFoldable).map(\.headingRange.location))
+        guard !all.isEmpty, all != context.collapsedHeadings else { return (false, nil) }
+        context.collapsedHeadings = all
+        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: all, in: context.headingSections)
+        if !context.tables.isEmpty { tablesDidChange = true }
+
+        var adjusted: NSRange?
+        if currentSelection.location != NSNotFound {
+            let hits = HeadingSections.collapsedHeadingsContaining(selection: currentSelection, collapsedStarts: all, in: context.headingSections)
+            if let outermostStart = hits.min(),
+               let section = HeadingSections.section(startingAt: outermostStart, in: context.headingSections) {
+                let target = min(NSMaxRange(section.headingContentsRange), storage.length)
+                adjusted = NSRange(location: target, length: 0)
+            }
+        }
+        restyleAll()
+        return (true, adjusted)
+    }
+
+    /// Updates editor zoom scale and restyles all paragraphs cleanly without touching note bytes.
+    func setZoomScale(_ scale: CGFloat) {
+        let clamped = min(2.5, max(0.75, scale))
+        guard abs(clamped - context.zoomScale) >= 0.001 else { return }
+        context.zoomScale = clamped
         restyleAll()
     }
 
@@ -892,6 +1301,18 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             }
         }
         if context.fences.textChanged(edited: edited, delta: delta) { touchedFence = true }
+        if !context.collapsedHeadings.isEmpty {
+            context.collapsedHeadings = HeadingSections.remapCollapsedStarts(
+                context.collapsedHeadings,
+                oldSections: context.headingSections,
+                edited: edited,
+                delta: delta
+            )
+        }
+        // Keep `foldedRanges` aligned with post-edit offsets so deleting a folded heading restyles its exact shifted body.
+        for i in context.foldedRanges.indices {
+            context.foldedRanges[i] = Self.clamped(Self.moved(context.foldedRanges[i], edited: edited, delta: delta), to: storage.length)
+        }
         if let revealed = context.revealed { context.revealed = Self.moved(revealed, edited: edited, delta: delta) }
         for i in context.tables.indices { context.tables[i].range = Self.moved(context.tables[i].range, edited: edited, delta: delta) }
         dirty = dirty.map { Self.moved($0, edited: edited, delta: delta) }.map { NSUnionRange($0, edited) } ?? edited
@@ -936,12 +1357,53 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         defer { previousCaret = caret }
         // A key at the caret, as against a paste or an undo: those put down a whole table, finished.
         let isTyping = edited.map { $0.length <= 2 && NSMaxRange($0) == selection.location } ?? false
+        let oldFolded = context.foldedRanges
+        var headingChangeRanges: [NSRange] = []
+        if edited != nil || all {
+            let oldFoldableStarts = Set(context.headingSections.filter(\.isFoldable).map(\.headingRange.location))
+            let newSections = HeadingSections.scan(ns, fences: context.fences)
+            context.headingSections = newSections
+            let newFoldableStarts = Set(newSections.filter(\.isFoldable).map(\.headingRange.location))
+            context.collapsedHeadings.formIntersection(newFoldableStarts)
+            for section in newSections where section.isFoldable != oldFoldableStarts.contains(section.headingRange.location) {
+                headingChangeRanges.append(section.headingRange)
+            }
+            for oldStart in oldFoldableStarts where !newFoldableStarts.contains(oldStart) && oldStart < storage.length {
+                headingChangeRanges.append(NSRange(location: oldStart, length: 1))
+            }
+        }
+        // Auto-unfold whenever the selection enters a folded body — including when Find-in-Note moves selection while
+        // the Find bar owns first responder (`focused == false`).
+        if context.hidesMarks, !context.collapsedHeadings.isEmpty, selection.location != NSNotFound {
+            let safeSelection = Self.clamped(selection, to: storage.length)
+            let hits = HeadingSections.collapsedHeadingsContaining(
+                selection: safeSelection,
+                collapsedStarts: context.collapsedHeadings,
+                in: context.headingSections
+            )
+            if !hits.isEmpty {
+                for start in hits {
+                    context.collapsedHeadings.remove(start)
+                    if let section = HeadingSections.section(startingAt: start, in: context.headingSections) {
+                        headingChangeRanges.append(NSUnionRange(section.headingRange, section.bodyRange))
+                    }
+                }
+            }
+        }
+        let newFolded = context.hidesMarks ? HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections) : []
+        context.foldedRanges = newFolded
+        if newFolded != oldFolded {
+            headingChangeRanges.append(contentsOf: oldFolded)
+            headingChangeRanges.append(contentsOf: newFolded)
+            if !context.tables.isEmpty { tablesDidChange = true }
+        }
         if all {
             context.tables = scannedTables(caret: caret, isTyping: isTyping)
             tablesDidChange = true
             return restyleAll()
         }
         var ranges: [NSRange] = edited != nil || isTypingATable ? rescanTables(caret: caret, isTyping: isTyping) : []
+        ranges.append(contentsOf: headingChangeRanges)
         // One character more: a line ending typed into a line leaves the rest of it on a new line, with its old look.
         if let edited { ranges.append(NSRange(location: edited.location, length: edited.length + 1)) }
         if !context.hidesMarks, old != new {
@@ -1002,6 +1464,22 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
                 return start + (movingLeft ? span.close.location : NSMaxRange(span.close))
             }
         }
+        // Keep the caret out of half-way offsets inside hidden empty pairs (`*‸***`), while allowing the
+        // exact inner midpoint (`**‸**`, `<u>‸</u>`, `<mark...>‸</mark>`) so typing immediately after Bold works.
+        for em in line.emptyMarks where em.location < rel && rel < NSMaxRange(em) {
+            let innerSplit: Int?
+            if em.length == 4 {
+                innerSplit = em.location + 2
+            } else if em.length == 7, units[em.location] == 0x3C { // <u></u>
+                innerSplit = em.location + 3
+            } else if em.length >= 13, units[em.location] == 0x3C { // <mark...></mark>
+                innerSplit = NSMaxRange(em) - 7
+            } else {
+                innerSplit = nil
+            }
+            if rel == innerSplit { continue }
+            return start + (movingLeft ? em.location : NSMaxRange(em))
+        }
         return nil
     }
 
@@ -1012,7 +1490,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
 
     func typingAttributes(at location: Int) -> [NSAttributedString.Key: Any] {
         let length = storage.length
-        guard length > 0 else { return MarkdownStyler.typing }
+        guard length > 0 else { return MarkdownStyler.typing(scale: context.zoomScale) }
         let at = min(location, length)
         var start = 0, contentsEnd = 0
         ns.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: at, length: 0))
@@ -1021,12 +1499,20 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let role = context.fences.role(ofParagraphAt: start)
         let mono = context.fences.isMonostyled(at: start)
         let line = MarkdownInline.line(units: units, fence: role, monostyled: mono)
+        let headingCollapsed: Bool?
+        if case .heading = line.block {
+            headingCollapsed = context.foldableHeadingState(at: start)
+        } else {
+            headingCollapsed = nil
+        }
         return MarkdownStyler.typing(
             forParagraph: units,
             role: role,
             monostyled: mono,
             rightToLeft: MarkdownStyler.isRightToLeft(units, line: line, role: role, monostyled: mono, at: start, in: ns),
-            shown: !context.hidesMarks
+            shown: !context.hidesMarks,
+            headingCollapsed: headingCollapsed,
+            scale: context.zoomScale
         )
     }
 
@@ -1036,9 +1522,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
     func linkMatch(atContainerPoint point: CGPoint) -> MarkdownEdits.LinkMatch? {
         guard let layoutManager, let contentManager = layoutManager.textContentManager else { return nil }
         var found: MarkdownLayoutFragment?
-        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? contentManager.documentRange.location
+        let docStart = contentManager.documentRange.location
+        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? docStart
         layoutManager.enumerateTextLayoutFragments(from: first, options: []) { fragment in
             if fragment.layoutFragmentFrame.minY > point.y { return false }
+            let fragStart = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+            if fragStart != NSNotFound, context.isFolded(fragStart) { return true }
             if point.y < fragment.layoutFragmentFrame.maxY {
                 found = fragment as? MarkdownLayoutFragment
                 return false
@@ -1046,23 +1535,67 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             return true
         }
         guard let fragment = found else { return nil }
-        let start = contentManager.offset(from: contentManager.documentRange.location, to: fragment.rangeInElement.location)
-        guard start >= 0, start < storage.length, context.fences.allowsInlineFormatting(at: start) else { return nil }
+        let start = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+        guard start != NSNotFound, start >= 0, start < storage.length, !context.isFolded(start), context.fences.allowsInlineFormatting(at: start) else { return nil }
         let local = CGPoint(x: point.x - fragment.layoutFragmentFrame.minX, y: point.y - fragment.layoutFragmentFrame.minY)
-        guard let lineFrag = fragment.textLineFragments.first(where: { $0.typographicBounds.insetBy(dx: -2, dy: -3).contains(local) }),
-              local.x >= lineFrag.typographicBounds.minX - 2,
-              local.x <= lineFrag.typographicBounds.maxX + 2 else {
+        guard let lineFrag = fragment.textLineFragments.first(where: { $0.typographicBounds.contains(local) }) else {
             return nil
         }
         let linePoint = CGPoint(x: local.x - lineFrag.typographicBounds.minX, y: local.y - lineFrag.typographicBounds.minY)
         let charIndex = lineFrag.characterIndex(for: linePoint)
-        let docOffset = min(storage.length, max(0, start + charIndex))
+        guard charIndex != NSNotFound,
+              charIndex >= lineFrag.characterRange.location,
+              charIndex < NSMaxRange(lineFrag.characterRange),
+              charIndex <= storage.length - start else {
+            return nil
+        }
+        let docOffset = start + charIndex
         guard let match = MarkdownEdits.activeFormat(in: storage.string, selection: NSRange(location: docOffset, length: 0), fences: context.fences).link,
               docOffset >= match.wholeRange.location,
               docOffset < NSMaxRange(match.wholeRange) else {
             return nil
         }
         return match
+    }
+
+    /// The foldable heading paragraph whose disclosure chevron is at this point in text-container coordinates.
+    func headingDisclosure(atContainerPoint point: CGPoint) -> Int? {
+        guard context.hidesMarks, !context.headingSections.isEmpty,
+              let layoutManager, let contentManager = layoutManager.textContentManager else { return nil }
+        var found: MarkdownLayoutFragment?
+        let docStart = contentManager.documentRange.location
+        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? docStart
+        layoutManager.enumerateTextLayoutFragments(from: first, options: []) { fragment in
+            if fragment.layoutFragmentFrame.minY > point.y { return false }
+            let fragStart = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+            if fragStart != NSNotFound, context.isFolded(fragStart) { return true }
+            if point.y < fragment.layoutFragmentFrame.maxY {
+                found = fragment as? MarkdownLayoutFragment
+                return false
+            }
+            return true
+        }
+        guard let fragment = found else { return nil }
+        let start = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+        guard start != NSNotFound, start >= 0, start < storage.length, !context.isFolded(start) else { return nil }
+        var contentsEnd = 0
+        var paragraphStart = 0
+        ns.getParagraphStart(&paragraphStart, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+        guard context.foldableHeadingState(at: paragraphStart) != nil else { return nil }
+        var units = [UInt16](repeating: 0, count: contentsEnd - paragraphStart)
+        ns.getCharacters(&units, range: NSRange(location: paragraphStart, length: contentsEnd - paragraphStart))
+        let line = MarkdownInline.line(units: units)
+        let rtl = MarkdownStyler.isRightToLeft(units, line: line, role: .none, at: paragraphStart, in: ns)
+        let scale = context.zoomScale
+        let slotWidth = LivePreviewMetrics.headingDisclosureSlot(scale: scale)
+        let slot = fragment.markerSlot(lead: 0, rightToLeft: rtl, scale: scale, slotWidth: slotWidth)
+            .offsetBy(dx: fragment.layoutFragmentFrame.minX, dy: fragment.layoutFragmentFrame.minY)
+        if point.y >= slot.minY, point.y < slot.maxY {
+            let outside: CGFloat = 12, inside: CGFloat = 6
+            let from = slot.minX - (rtl ? inside : outside), to = slot.maxX + (rtl ? outside : inside)
+            if point.x >= from && point.x <= to { return paragraphStart }
+        }
+        return nil
     }
 
     /// The task paragraph whose checkbox is at this point in the text container's coordinates, if any: the drawn one,
@@ -1072,9 +1605,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         // By height alone: a fragment's frame hugs its text, and a checkbox is outside that, so asking the layout
         // manager for the fragment at this point finds none. A tap is always in what is laid out on screen.
         var found: MarkdownLayoutFragment?
-        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? contentManager.documentRange.location
+        let docStart = contentManager.documentRange.location
+        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? docStart
         layoutManager.enumerateTextLayoutFragments(from: first, options: []) { fragment in
             if fragment.layoutFragmentFrame.minY > point.y { return false }
+            let fragStart = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+            if fragStart != NSNotFound, context.isFolded(fragStart) { return true }
             if point.y < fragment.layoutFragmentFrame.maxY {
                 found = fragment as? MarkdownLayoutFragment
                 return false
@@ -1082,8 +1618,8 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             return true
         }
         guard let fragment = found else { return nil }
-        let start = contentManager.offset(from: contentManager.documentRange.location, to: fragment.rangeInElement.location)
-        guard start >= 0, start < storage.length, context.fences.role(ofParagraphAt: start) == .none else { return nil }
+        let start = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+        guard start != NSNotFound, start >= 0, start < storage.length, !context.isFolded(start), context.fences.role(ofParagraphAt: start) == .none else { return nil }
         var contentsEnd = 0
         var paragraphStart = 0
         ns.getParagraphStart(&paragraphStart, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
@@ -1092,8 +1628,9 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let line = MarkdownInline.line(units: units)
         guard case let .task(_, level, _) = line.block else { return nil }
         let rtl = MarkdownStyler.isRightToLeft(units, line: line, role: .none, at: paragraphStart, in: ns)
-        let lead = CGFloat(level) * LivePreviewMetrics.levelIndent
-        let slot = fragment.markerSlot(lead: lead, rightToLeft: rtl)
+        let scale = context.zoomScale
+        let lead = CGFloat(level) * LivePreviewMetrics.levelIndent(scale: scale)
+        let slot = fragment.markerSlot(lead: lead, rightToLeft: rtl, scale: scale)
             .offsetBy(dx: fragment.layoutFragmentFrame.minX, dy: fragment.layoutFragmentFrame.minY)
         // On the first line, and a little over the slot on each side. Further out is a margin: a press there starts a
         // selection, and on a nested item it is the line's own indent.
@@ -1110,6 +1647,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         var paragraphStart = 0
         var contentsEnd = 0
         ns.getParagraphStart(&paragraphStart, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: min(location, storage.length), length: 0))
+        guard !context.isFolded(paragraphStart) else { return nil }
         var units = [UInt16](repeating: 0, count: contentsEnd - paragraphStart)
         ns.getCharacters(&units, range: NSRange(location: paragraphStart, length: contentsEnd - paragraphStart))
         let line = MarkdownInline.line(units: units)
@@ -1117,11 +1655,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         guard let docLoc = contentManager.location(contentManager.documentRange.location, offsetBy: paragraphStart),
               let fragment = layoutManager.textLayoutFragment(for: docLoc) as? MarkdownLayoutFragment else { return nil }
         let rtl = MarkdownStyler.isRightToLeft(units, line: line, role: .none, at: paragraphStart, in: ns)
-        let lead = CGFloat(level) * LivePreviewMetrics.levelIndent
-        let slot = fragment.markerSlot(lead: lead, rightToLeft: rtl)
+        let scale = context.zoomScale
+        let lead = CGFloat(level) * LivePreviewMetrics.levelIndent(scale: scale)
+        let slot = fragment.markerSlot(lead: lead, rightToLeft: rtl, scale: scale)
             .offsetBy(dx: fragment.layoutFragmentFrame.minX, dy: fragment.layoutFragmentFrame.minY)
-        let size = ceil(PlatformFont.preferredFont(forTextStyle: .body).pointSize * 1.05)
-        let inset = size / 2 + 6
+        let size = ceil(PlatformFont.preferredFont(forTextStyle: .body).pointSize * scale * 1.05)
+        let inset = size / 2 + 6 * scale
         let center = CGPoint(x: rtl ? slot.minX + inset : slot.maxX - inset, y: slot.midY)
         let circle = CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
         return (circle, done)
@@ -1180,16 +1719,45 @@ final class CheckboxOverlayView: CheckboxHostBaseView {
         case .pressed:
             break
         case .checking, .unchecking:
+            #if os(iOS)
             startAnimation()
+            #endif
         }
+    }
+
+    isolated deinit {
+        displayLink?.invalidate()
+        displayLink = nil
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("made in code") }
 
-    #if os(macOS)
+    #if os(iOS)
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { stopDisplayLink() }
+    }
+    #else
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { stopDisplayLink() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, displayLink == nil {
+            switch mode {
+            case .pressed:
+                break
+            case .checking, .unchecking:
+                startAnimation()
+            }
+        }
+    }
     #endif
 
     func transitionToToggle(nowDone: Bool) {
@@ -1317,13 +1885,15 @@ final class CheckboxOverlayView: CheckboxHostBaseView {
     }
 
     private func drawCheckmark(in ctx: CGContext, center: CGPoint, size: CGFloat, fraction: CGFloat) {
-        guard fraction > 0.001 else { return }
+        guard size > 0, fraction > 0.001 else { return }
         let p0 = CGPoint(x: center.x - size * 0.24, y: center.y + size * 0.02)
         let p1 = CGPoint(x: center.x - size * 0.06, y: center.y + size * 0.20)
         let p2 = CGPoint(x: center.x + size * 0.26, y: center.y - size * 0.20)
         let seg1Len = hypot(p1.x - p0.x, p1.y - p0.y)
         let seg2Len = hypot(p2.x - p1.x, p2.y - p1.y)
-        let split = seg1Len / (seg1Len + seg2Len)
+        let totalLen = seg1Len + seg2Len
+        guard totalLen > 0 else { return }
+        let split = seg1Len / totalLen
 
         ctx.setStrokeColor(PlatformColor.white.cgColor)
         ctx.setLineWidth(max(1.5, size * 0.11))

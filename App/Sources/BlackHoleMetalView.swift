@@ -212,6 +212,7 @@ final class BlackHoleMetalCore: NSObject, MTKViewDelegate {
     private static func makeTexture(from image: CGImage, device: MTLDevice) -> MTLTexture? {
         let width = image.width
         let height = image.height
+        guard width > 0, height > 0 else { return nil }
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: width,
