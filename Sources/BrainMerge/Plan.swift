@@ -351,6 +351,15 @@ public func planCommit(_ input: PlanInput) throws -> PlanOutput {
             attention.append(Attention(path: target, reason: .deleteSkipped))
             continue
         }
+        // Deleting a file that already lives inside `_trash/` removes it permanently rather than nesting `_trash/_trash/`.
+        let isAlreadyInTrash: Bool = {
+            guard let slash = target.utf8.firstIndex(of: UInt8(ascii: "/")) else { return false }
+            return exactEqual(foldKey(String(target[..<slash])), foldKey("_trash"))
+        }()
+        if isAlreadyInTrash {
+            writes[ExactKey(target)] = .delete(path: target)
+            continue
+        }
         // An existing `_trash` copy with the same text counts only if no op of this batch takes it; relying
         // on it claims it, so a later op on it goes to a copy and the text stays (spec 7.3).
         let trash = index.respell(nfc("_trash/\(target)"))

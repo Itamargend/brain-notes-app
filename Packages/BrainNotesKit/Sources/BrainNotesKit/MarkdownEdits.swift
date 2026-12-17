@@ -1041,6 +1041,203 @@ public enum MarkdownEdits {
         )
     }
 
+    /// Counts total and checked Markdown checklist tasks outside fenced code blocks.
+    public static func checklistCounts(in text: String) -> (total: Int, checked: Int) {
+        let ns = text as NSString
+        guard ns.length > 0 else { return (0, 0) }
+        let fences = FencedCode(text: ns)
+        var total = 0
+        var checked = 0
+        var cursor: Int? = 0
+        while let at = cursor, at < ns.length {
+            let p = paragraph(at: at, in: ns)
+            if fences.role(ofParagraphAt: p.range.location) == .none,
+               let marker = p.line.marker,
+               case let .task(done, _) = marker.kind {
+                total += 1
+                if done { checked += 1 }
+            }
+            cursor = nextParagraphStart(of: ns, after: p.range)
+        }
+        return (total, checked)
+    }
+
+    /// Unchecks every ticked task (`- [x]` / `- [X]`) outside fenced code blocks in a single undoable edit.
+    /// Returns `nil` when there are no checked tasks.
+    public static func uncheckAllTasks(in text: String, selection: NSRange) -> Edit? {
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        let sel = clamped(selection, in: ns)
+        let fences = FencedCode(text: ns)
+        var changes: [Change] = []
+        var cursor: Int? = 0
+        while let at = cursor, at < ns.length {
+            let p = paragraph(at: at, in: ns)
+            if fences.role(ofParagraphAt: p.range.location) == .none,
+               let marker = p.line.marker,
+               case let .task(done: true, box: box) = marker.kind {
+                changes.append(Change(NSRange(location: p.range.location + box, length: 1), " "))
+            }
+            cursor = nextParagraphStart(of: ns, after: p.range)
+        }
+        guard !changes.isEmpty else { return nil }
+        return combined(changes, in: ns, selection: sel)
+    }
+
+    /// Deletes every checked task (`- [x]`) and its deeper-indented child lines outside fenced code blocks
+    /// in a single undoable edit scoped strictly to the affected line ranges (leaving tables outside untouched).
+    public static func deleteCheckedTasks(in text: String, selection: NSRange) -> Edit? {
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        let sel = clamped(selection, in: ns)
+        let fences = FencedCode(text: ns)
+
+        struct LineSpan {
+            let start: Int
+            let contentsEnd: Int
+            let end: Int
+            let delete: Bool
+        }
+
+        var lines: [LineSpan] = []
+        var cursor: Int? = 0
+        var skippingParentWidth: Int? = nil
+        var anyDeleted = false
+        while let at = cursor, at < ns.length {
+            var start = 0, end = 0, contentsEnd = 0
+            ns.getParagraphStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: at, length: 0))
+            let p = paragraph(at: start, in: ns)
+            let inFence = fences.role(ofParagraphAt: start) != .none
+            var shouldDelete = false
+            if !inFence {
+                if let parentWidth = skippingParentWidth {
+                    if isInList(p, fences), p.width > parentWidth {
+                        shouldDelete = true
+                    } else {
+                        skippingParentWidth = nil
+                    }
+                }
+                if !shouldDelete,
+                   let marker = p.line.marker,
+                   case .task(done: true, _) = marker.kind {
+                    shouldDelete = true
+                    skippingParentWidth = p.width
+                }
+            } else {
+                skippingParentWidth = nil
+            }
+            if shouldDelete { anyDeleted = true }
+            lines.append(LineSpan(start: start, contentsEnd: contentsEnd, end: end, delete: shouldDelete))
+            cursor = end < ns.length ? end : nil
+        }
+        guard anyDeleted else { return nil }
+
+        // Group consecutive deleted lines into minimal range deletions so tables elsewhere in the note are never touched.
+        var changes: [Change] = []
+        var i = 0
+        while i < lines.count {
+            if !lines[i].delete {
+                i += 1
+                continue
+            }
+            var j = i
+            while j + 1 < lines.count && lines[j + 1].delete {
+                j += 1
+            }
+            let blockStart = lines[i].start
+            let blockEnd = lines[j].end
+            // If this deleted block reaches EOF without a trailing newline and a kept line precedes it,
+            // also remove the preceding line's trailing line break so no dangling blank line remains.
+            if j == lines.count - 1, lines[j].contentsEnd == lines[j].end, i > 0 {
+                let prev = lines[i - 1]
+                changes.append(Change(NSRange(location: prev.contentsEnd, length: blockEnd - prev.contentsEnd), ""))
+            } else {
+                changes.append(Change(NSRange(location: blockStart, length: blockEnd - blockStart), ""))
+            }
+            i = j + 1
+        }
+        guard !changes.isEmpty else { return nil }
+        return combined(changes, in: ns, selection: sel)
+    }
+
+    /// Stably moves all checked tasks (`- [x]`) to the bottom of each contiguous checklist block outside fenced code blocks
+    /// (preserving each task's nested child lines and exact line endings) in a single undoable edit.
+    /// Returns `nil` when every checklist block is already sorted.
+    public static func moveCheckedTasksToBottom(in text: String, selection: NSRange) -> Edit? {
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        let sel = clamped(selection, in: ns)
+        let fences = FencedCode(text: ns)
+
+        struct TaskSubtree {
+            let done: Bool
+            let start: Int
+            let contentsEnd: Int
+            let nextStart: Int?
+        }
+
+        func readTaskSubtree(at start: Int, baseWidth: Int) -> TaskSubtree? {
+            let p = paragraph(at: start, in: ns)
+            guard fences.role(ofParagraphAt: p.range.location) == .none,
+                  p.width == baseWidth,
+                  let marker = p.line.marker,
+                  case let .task(done, _) = marker.kind else { return nil }
+            var subtreeContentsEnd = NSMaxRange(p.range)
+            var sub = nextParagraphStart(of: ns, after: p.range)
+            while let subAt = sub {
+                let child = paragraph(at: subAt, in: ns)
+                guard isInList(child, fences), child.width > baseWidth else { break }
+                subtreeContentsEnd = NSMaxRange(child.range)
+                sub = nextParagraphStart(of: ns, after: child.range)
+            }
+            return TaskSubtree(done: done, start: p.range.location, contentsEnd: subtreeContentsEnd, nextStart: sub)
+        }
+
+        var changes: [Change] = []
+        var cursor: Int? = 0
+        while let at = cursor, at < ns.length {
+            let p = paragraph(at: at, in: ns)
+            guard fences.role(ofParagraphAt: p.range.location) == .none,
+                  let marker = p.line.marker,
+                  case .task = marker.kind else {
+                cursor = nextParagraphStart(of: ns, after: p.range)
+                continue
+            }
+            let baseWidth = p.width
+            var items: [TaskSubtree] = []
+            var scan: Int? = at
+            while let sAt = scan, let item = readTaskSubtree(at: sAt, baseWidth: baseWidth) {
+                items.append(item)
+                scan = item.nextStart
+            }
+            cursor = scan
+            guard items.count >= 2 else { continue }
+            var sawChecked = false
+            var needsSort = false
+            for item in items {
+                if item.done {
+                    sawChecked = true
+                } else if sawChecked {
+                    needsSort = true
+                    break
+                }
+            }
+            guard needsSort, let first = items.first, let last = items.last else { continue }
+            let sep = lineEnding(in: text, at: first.start)
+            let unchecked = items.filter { !$0.done }
+            let checked = items.filter { $0.done }
+            let reordered = (unchecked + checked).map { item in
+                ns.substring(with: NSRange(location: item.start, length: item.contentsEnd - item.start))
+            }.joined(separator: sep)
+            changes.append(Change(
+                NSRange(location: first.start, length: last.contentsEnd - first.start),
+                reordered
+            ))
+        }
+        guard !changes.isEmpty else { return nil }
+        return combined(changes, in: ns, selection: sel)
+    }
+
     /// Moves the touched paragraph(s) one paragraph up or down (`Move Up` / `Move Down` in the keyboard pill),
     /// preserving line endings, moving the selection with the line(s), and renumbering adjacent numbered lists.
     public static func moveLines(in text: String, selection: NSRange, up: Bool) -> Edit {

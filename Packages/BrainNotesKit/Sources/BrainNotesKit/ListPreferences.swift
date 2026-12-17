@@ -25,6 +25,8 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var hideWhenInactive: Bool
     /// Opt-in on-device Apple Spotlight indexing (`CoreSpotlight`, OFF by default; wiped on Sign Out / Repo Switch).
     public var spotlightIndexingEnabled: Bool
+    /// Automatically move ticked checklist items (`- [x]`) to the bottom of their list (ON by default, matching Apple Notes).
+    public var autoSortCheckedTasks: Bool
 
     public init(
         sortBy: NoteSortField = .defaultEdited,
@@ -33,7 +35,8 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         groupByDate: Bool = true,
         pinnedCollapsed: Bool = false,
         hideWhenInactive: Bool = false,
-        spotlightIndexingEnabled: Bool = false
+        spotlightIndexingEnabled: Bool = false,
+        autoSortCheckedTasks: Bool = true
     ) {
         self.sortBy = sortBy
         self.newestFirst = newestFirst
@@ -42,6 +45,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         self.pinnedCollapsed = pinnedCollapsed
         self.hideWhenInactive = hideWhenInactive
         self.spotlightIndexingEnabled = spotlightIndexingEnabled
+        self.autoSortCheckedTasks = autoSortCheckedTasks
     }
 
     public init(from decoder: Decoder) throws {
@@ -53,6 +57,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         pinnedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .pinnedCollapsed) ?? false
         hideWhenInactive = try c.decodeIfPresent(Bool.self, forKey: .hideWhenInactive) ?? false
         spotlightIndexingEnabled = try c.decodeIfPresent(Bool.self, forKey: .spotlightIndexingEnabled) ?? false
+        autoSortCheckedTasks = try c.decodeIfPresent(Bool.self, forKey: .autoSortCheckedTasks) ?? true
     }
 
     /// Sort a slice of notes according to these preferences.

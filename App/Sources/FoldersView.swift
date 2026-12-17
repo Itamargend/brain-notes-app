@@ -55,6 +55,16 @@ struct FoldersView: View {
                 .accessibilityIdentifier("folder.new")
             }
             #if os(iOS)
+            if !router.usesStack, router.content == nil {
+                ToolbarItem(placement: .trailingAction) {
+                    Button {
+                        router.open(.compose(folder: nil, id: UUID()))
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .accessibilityIdentifier("compose.button")
+                }
+            }
             if app.canPresentQuickSwitcher {
                 ToolbarItem(placement: .trailingAction) {
                     Button {
@@ -65,16 +75,18 @@ struct FoldersView: View {
                     .accessibilityIdentifier("folders.quickOpen")
                 }
             }
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    router.open(.compose(folder: nil, id: UUID()))
-                } label: {
-                    Label("New note", systemImage: "square.and.pencil")
+            if router.usesStack {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button {
+                        router.open(.compose(folder: nil, id: UUID()))
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .accessibilityIdentifier("compose.button")
                 }
-                .keyboardShortcut("n", modifiers: .command)
-                .accessibilityIdentifier("compose.button")
             }
             #endif
         }
@@ -136,6 +148,7 @@ struct FoldersView: View {
                     accessibilityID: "home.inbox",
                     onNewFolder: { namingFolder = true }
                 )
+                .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
 
                 MacSidebarSmartRow(
                     route: .rootNotes,
@@ -146,6 +159,7 @@ struct FoldersView: View {
                     accessibilityID: "home.rootNotes",
                     onNewFolder: { namingFolder = true }
                 )
+                .brainFolderDropTarget(destinationFolder: "", allowsFolderDrop: true)
 
                 if !app.folders.isEmpty {
                     MacSidebarSectionHeader(title: "Folders")
@@ -153,6 +167,20 @@ struct FoldersView: View {
                     ForEach(app.folders) { node in
                         FolderRow(node: node, depth: 0)
                     }
+                }
+
+                if !app.trashedNotes.isEmpty {
+                    RouteLink(.trash, contextRowID: "smart:trash", inList: false) {
+                        CountRow(
+                            title: String(localized: "Recently Deleted"),
+                            systemImage: "trash",
+                            tint: .secondary,
+                            count: app.trashedNotes.count,
+                            leadingChevronSpace: true
+                        )
+                    }
+                    .accessibilityIdentifier("home.trash")
+                    .padding(.top, 10)
                 }
 
                 if app.noteCount == 0, !app.snapshot.state.isBusy {
@@ -207,12 +235,14 @@ struct FoldersView: View {
                     CountRow(title: String(localized: "Inbox"), systemImage: "tray", count: app.inboxCount)
                 }
                 .accessibilityIdentifier("home.inbox")
+                .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
 
                 if !router.usesStack {
                     RouteLink(.rootNotes) {
                         CountRow(title: String(localized: "Notes"), systemImage: "note.text", count: app.rootNotes.count)
                     }
                     .accessibilityIdentifier("home.rootNotes")
+                    .brainFolderDropTarget(destinationFolder: "", allowsFolderDrop: true)
                 }
             }
             if router.usesStack {
@@ -228,6 +258,19 @@ struct FoldersView: View {
             if !app.folders.isEmpty {
                 Section("Folders") {
                     ForEach(app.folders) { FolderRow(node: $0) }
+                }
+            }
+            if !app.trashedNotes.isEmpty {
+                Section {
+                    RouteLink(.trash) {
+                        CountRow(
+                            title: String(localized: "Recently Deleted"),
+                            systemImage: "trash",
+                            tint: .secondary,
+                            count: app.trashedNotes.count
+                        )
+                    }
+                    .accessibilityIdentifier("home.trash")
                 }
             }
             if router.usesStack {
@@ -690,6 +733,8 @@ struct FolderRow: View {
         } preview: {
             FolderPeekPreview(node: node, notes: peekNotes)
         }
+        .draggable(BrainDragPayload.folder(node.path))
+        .brainFolderDropTarget(destinationFolder: node.path, allowsFolderDrop: true)
 
         if isExpandedOnMac, !node.children.isEmpty {
             ForEach(node.children) { child in
@@ -779,6 +824,8 @@ struct FolderRow: View {
                 }
         }
         .accessibilityIdentifier("folder.\(node.path)")
+        .draggable(BrainDragPayload.folder(node.path))
+        .brainFolderDropTarget(destinationFolder: node.path, allowsFolderDrop: true)
     }
 
     private func performMoveFolder(into parent: String) async {

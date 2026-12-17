@@ -6,7 +6,32 @@ import UIKit
 import AppKit
 #endif
 
-/// Which column a Mac surface belongs to. On iPhone every one is the true-black canvas.
+/// Device-local appearance preference on iPhone and iPad (`System`, `Light`, `Dark`).
+enum AppAppearance: String, CaseIterable, Sendable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .system: String(localized: "System")
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
+        }
+    }
+}
+
+/// Which column a surface belongs to. On iOS Dark Mode uses OLED true-black while Light Mode uses native light Apple Notes surfaces.
 enum BrainSurface {
     case sidebar, list, editor
 
@@ -23,28 +48,32 @@ enum BrainSurface {
 
 // MARK: - Surfaces
 
-/// iPhone stays true black. Mac follows the system appearance: Apple Notes charcoal in dark mode, and the
-/// native light pages in light mode. The sidebar, the note list, and the editor are separate colors.
+/// Adaptive surfaces for iPhone/iPad and Mac.
+/// - iPhone/iPad: OLED true-black in Dark Mode; clean Apple Notes white paper & light grouped cards in Light Mode.
+/// - Mac: follows system appearance with Apple Notes charcoal in Dark Mode and native light pages in Light Mode.
 enum BrainChrome {
     #if os(iOS)
-    /// Absolute black for lists, editors, and window chrome.
-    static let canvas = Color.black
+    /// Dynamic editor paper surface: true black in Dark Mode, pure white (`systemBackground`) in Light Mode.
+    static let iosEditorCanvasUI = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .black : .systemBackground
+    }
+
+    /// Dynamic grouped list surface: true black in Dark Mode, Apple Notes light grouped grey in Light Mode.
+    static let iosGroupedCanvasUI = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .black : .systemGroupedBackground
+    }
+
+    static var canvas: Color { Color(uiColor: iosEditorCanvasUI) }
+    static var groupedCanvas: Color { Color(uiColor: iosGroupedCanvasUI) }
     #endif
 
-    /// Call once at launch so UIKit scroll views match SwiftUI on iPhone.
+    /// Call once at launch so UIKit scroll views match SwiftUI on iOS/iPadOS in both Light and Dark modes.
     @MainActor
     static func applySystemAppearances() {
         #if os(iOS)
-        let black = UIColor.black
-        UITableView.appearance().backgroundColor = black
-        UICollectionView.appearance().backgroundColor = black
-        UITextView.appearance().backgroundColor = black
-        // No global UIScrollView black proxy. The iOS 26 `.searchable` field draws its liquid-glass capsule over
-        // private scroll views, and a global `UIScrollView.appearance()` black painted an opaque #000 plate inside
-        // that glass. Appearance containment (`whenContainedInInstancesOf: [UISearchTextField.self]`) does not reach
-        // those private views, so it can't opt them out. Lists stay black through the table and collection
-        // appearances above plus SwiftUI's `brainBlackChrome` / `brainBlackList`; the keyboard bar clears its own scroller.
-        UINavigationBar.appearance().barTintColor = black
+        UITableView.appearance().backgroundColor = iosGroupedCanvasUI
+        UICollectionView.appearance().backgroundColor = iosGroupedCanvasUI
+        UITextView.appearance().backgroundColor = iosEditorCanvasUI
         UINavigationBar.appearance().isTranslucent = true
         #endif
     }
@@ -80,6 +109,7 @@ enum MacNotesPalette {
     }
 
     /// The editor page, matched to the scroll view's appearance at the moment it is in a window.
+    @MainActor
     static func paintEditor(in scroll: NSScrollView) {
         let color = nsColor(.editor, scroll.effectiveAppearance)
         scroll.drawsBackground = true
@@ -136,39 +166,40 @@ private struct MacListAppearance: NSViewRepresentable {
 #endif
 
 extension View {
-    /// iPhone: true black. Mac: the Notes surface for this column, matched to the text's color scheme.
+    /// iOS: adaptive editor/grouped surface. Mac: the Notes surface for this column, matched to the text's color scheme.
     @ViewBuilder
     func brainSurface(_ surface: BrainSurface) -> some View {
         #if os(iOS)
-        self.background(BrainChrome.canvas)
+        switch surface {
+        case .editor:
+            self.background(BrainChrome.canvas)
+        case .sidebar, .list:
+            self.background(BrainChrome.groupedCanvas)
+        }
         #else
         self.modifier(MacSurfaceModifier(surface: surface))
         #endif
     }
 
-    /// iPhone: dark interface on a true-black canvas. Liquid Glass bars stay system-drawn on top.
-    /// Mac: no forced scheme, so light mode stays light and the columns use `MacNotesPalette`.
+    /// Root chrome wrapper: adaptive canvas on iOS (true black in Dark Mode, native light paper in Light Mode).
     @ViewBuilder
     func brainBlackChrome() -> some View {
         #if os(iOS)
         self
-            .preferredColorScheme(.dark)
             .background(BrainChrome.canvas.ignoresSafeArea())
-            .toolbarBackground(BrainChrome.canvas, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
         #else
         self
         #endif
     }
 
-    /// iPhone lists sit on black. Mac lists sit on the note-list surface, which is not the sidebar or the editor.
+    /// Grouped list surface: OLED true-black in Dark Mode and Apple Notes light grouped canvas in Light Mode on iOS;
+    /// Mac uses `MacNotesPalette.list`.
     @ViewBuilder
     func brainBlackList() -> some View {
         #if os(iOS)
         self
-            .preferredColorScheme(.dark)
             .scrollContentBackground(.hidden)
-            .background(BrainChrome.canvas)
+            .background(BrainChrome.groupedCanvas)
         #else
         self.modifier(MacSurfaceModifier(surface: .list))
         #endif

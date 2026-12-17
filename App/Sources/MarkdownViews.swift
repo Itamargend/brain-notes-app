@@ -245,10 +245,11 @@ struct MarkdownTextView: UIViewRepresentable {
     var onZoomChange: ((CGFloat) -> Void)? = nil
     var initialCollapsedHeadings: Set<String> = []
     var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
+    var autoSortCheckedTasks: Bool = true
     let onEdit: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange)
+        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange, autoSortCheckedTasks: autoSortCheckedTasks)
     }
 
     func makeUIView(context: Context) -> EditorContainerView {
@@ -262,7 +263,7 @@ struct MarkdownTextView: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.textContainerInset = UIEdgeInsets(top: 8, left: 12, bottom: 80, right: 12)
         view.alwaysBounceVertical = true
-        view.backgroundColor = .black
+        view.backgroundColor = BrainChrome.iosEditorCanvasUI
         view.dataDetectorTypes = []
         // In its panel, not in place: in place it would rewrite the text while the autosave and the styling carry on, and
         // hidden marks are text to it, so a half-done rewrite could reach the file.
@@ -299,6 +300,7 @@ struct MarkdownTextView: UIViewRepresentable {
         context.coordinator.onEdit = onEdit
         context.coordinator.onZoomChange = onZoomChange
         context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
+        context.coordinator.autoSortCheckedTasks = autoSortCheckedTasks
         context.coordinator.bridge = bridge
         context.coordinator.bindBridge(to: view)
         context.coordinator.setZoomScale(zoomScale, in: view)
@@ -320,6 +322,7 @@ struct MarkdownTextView: UIViewRepresentable {
         var onEdit: (String) -> Void
         var onZoomChange: ((CGFloat) -> Void)?
         var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
+        var autoSortCheckedTasks: Bool = true
         weak var bridge: EditorBridge?
         var revision = 0
         private(set) var preview: LivePreview?
@@ -336,11 +339,12 @@ struct MarkdownTextView: UIViewRepresentable {
         private var applyingEdit = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = true) {
             self.onEdit = onEdit
             self.bridge = bridge
             self.onZoomChange = onZoomChange
             self.onCollapsedHeadingsChange = onCollapsedHeadingsChange
+            self.autoSortCheckedTasks = autoSortCheckedTasks
         }
 
         deinit {
@@ -530,8 +534,17 @@ struct MarkdownTextView: UIViewRepresentable {
                 guard let view else { return }
                 self?.bridge?.restoreKeyboardAfterSheet = false
                 self?.bridge?.showFormatPopover = false
+                self?.tables?.endFocus()
                 if !view.isFirstResponder { _ = view.becomeFirstResponder() }
                 view.findInteraction?.presentFindNavigator(showingReplace: false)
+            }
+            bridge.presentFindAndReplace = { [weak self, weak view] in
+                guard let view else { return }
+                self?.bridge?.restoreKeyboardAfterSheet = false
+                self?.bridge?.showFormatPopover = false
+                self?.tables?.endFocus()
+                if !view.isFirstResponder { _ = view.becomeFirstResponder() }
+                view.findInteraction?.presentFindNavigator(showingReplace: true)
             }
             bridge.expandAllSections = { [weak self, weak view] in
                 guard let self, let view else { return }
@@ -540,6 +553,30 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.collapseAllSections = { [weak self, weak view] in
                 guard let self, let view else { return }
                 self.collapseAllSections(in: view)
+            }
+            bridge.uncheckAllTasks = { [weak self, weak view] in
+                guard let self, let view, view.markedTextRange == nil else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.uncheckAllTasks(in: view.text, selection: view.selectedRange),
+                   let safe = TableEdits.safeguarding(edit, in: view.text, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
+            }
+            bridge.deleteCheckedTasks = { [weak self, weak view] in
+                guard let self, let view, view.markedTextRange == nil else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.deleteCheckedTasks(in: view.text, selection: view.selectedRange),
+                   let safe = TableEdits.safeguarding(edit, in: view.text, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
+            }
+            bridge.moveCheckedTasksToBottom = { [weak self, weak view] in
+                guard let self, let view, view.markedTextRange == nil else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.moveCheckedTasksToBottom(in: view.text, selection: view.selectedRange),
+                   let safe = TableEdits.safeguarding(edit, in: view.text, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
             }
             bridge.focusEditorAndApply = { [weak self, weak view] action in
                 guard let self, let view else { return }
@@ -662,7 +699,8 @@ struct MarkdownTextView: UIViewRepresentable {
             // A composition's text isn't final, and an undo or a redo puts back what was there.
             guard textView.markedTextRange == nil, textView.undoManager?.isUndoing != true, textView.undoManager?.isRedoing != true else { return true }
             if let tables, !tables.spans.isEmpty {
-                switch TableEdits.typing(text, replacing: range, in: textView.textStorage.string as NSString, spans: tables.kitSpans) {
+                let allowFindReplace = (textView as? EditorTextView)?.isFindActive == true
+                switch TableEdits.typing(text, replacing: range, in: textView.textStorage.string as NSString, spans: tables.kitSpans, allowInCellReplace: allowFindReplace) {
                 case .allow:
                     break
                 case let .edit(edit):
@@ -819,7 +857,7 @@ struct MarkdownTextView: UIViewRepresentable {
             apply(edit, in: textView)
             (textView as? EditorTextView)?.animateCheckboxToggle(forParagraphAt: location)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            if edit.replacement == "x", textView.window != nil {
+            if autoSortCheckedTasks, edit.replacement == "x", textView.window != nil {
                 checkboxSortTask = Task { @MainActor [weak self, weak textView] in
                     try? await Task.sleep(for: .milliseconds(260))
                     guard !Task.isCancelled, let self, let textView, textView.markedTextRange == nil,
@@ -932,7 +970,7 @@ final class EditorTextView: UITextView {
         guard window != nil, !UIAccessibility.isReduceMotionEnabled,
               let info = coordinator?.preview?.checkboxCircleRect(forParagraphAt: location) else { return }
         let rect = info.rect.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
-        let overlay = CheckboxOverlayView(circleRectInView: rect, backdropColor: backgroundColor ?? .black, mode: .pressed(done: info.done))
+        let overlay = CheckboxOverlayView(circleRectInView: rect, backdropColor: backgroundColor ?? BrainChrome.iosEditorCanvasUI, mode: .pressed(done: info.done))
         addSubview(overlay)
         checkboxOverlay = overlay
     }
@@ -947,7 +985,7 @@ final class EditorTextView: UITextView {
         guard window != nil, !UIAccessibility.isReduceMotionEnabled,
               let info = coordinator?.preview?.checkboxCircleRect(forParagraphAt: location) else { return }
         let rect = info.rect.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
-        let overlay = CheckboxOverlayView(circleRectInView: rect, backdropColor: backgroundColor ?? .black, mode: info.done ? .checking : .unchecking)
+        let overlay = CheckboxOverlayView(circleRectInView: rect, backdropColor: backgroundColor ?? BrainChrome.iosEditorCanvasUI, mode: info.done ? .checking : .unchecking)
         addSubview(overlay)
         checkboxOverlay = overlay
     }
@@ -1251,10 +1289,11 @@ struct MarkdownTextView: NSViewRepresentable {
     var onZoomChange: ((CGFloat) -> Void)? = nil
     var initialCollapsedHeadings: Set<String> = []
     var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
+    var autoSortCheckedTasks: Bool = true
     let onEdit: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange)
+        Coordinator(onEdit: onEdit, bridge: bridge, onZoomChange: onZoomChange, onCollapsedHeadingsChange: onCollapsedHeadingsChange, autoSortCheckedTasks: autoSortCheckedTasks)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -1307,6 +1346,7 @@ struct MarkdownTextView: NSViewRepresentable {
         context.coordinator.onEdit = onEdit
         context.coordinator.onZoomChange = onZoomChange
         context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
+        context.coordinator.autoSortCheckedTasks = autoSortCheckedTasks
         context.coordinator.bridge = bridge
         if let view = scroll.documentView as? NSTextView {
             context.coordinator.bindBridge(to: view)
@@ -1328,6 +1368,7 @@ struct MarkdownTextView: NSViewRepresentable {
         var onEdit: (String) -> Void
         var onZoomChange: ((CGFloat) -> Void)?
         var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
+        var autoSortCheckedTasks: Bool = true
         weak var bridge: EditorBridge?
         var revision = 0
         /// Dedicated per-note undo stack so switching notes never leaks or corrupts undo history across notes.
@@ -1339,11 +1380,12 @@ struct MarkdownTextView: NSViewRepresentable {
         private var isApplying = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = true) {
             self.onEdit = onEdit
             self.bridge = bridge
             self.onZoomChange = onZoomChange
             self.onCollapsedHeadingsChange = onCollapsedHeadingsChange
+            self.autoSortCheckedTasks = autoSortCheckedTasks
         }
 
         isolated deinit {
@@ -1483,11 +1525,20 @@ struct MarkdownTextView: NSViewRepresentable {
                 self.undoManager.redo()
                 self.textChanged(in: view)
             }
-            bridge.presentFind = { [weak view] in
+            bridge.presentFind = { [weak self, weak view] in
                 guard let view else { return }
+                self?.tables?.endFocus()
                 view.window?.makeFirstResponder(view)
                 let item = NSMenuItem()
                 item.tag = NSTextFinder.Action.showFindInterface.rawValue
+                view.performFindPanelAction(item)
+            }
+            bridge.presentFindAndReplace = { [weak self, weak view] in
+                guard let view else { return }
+                self?.tables?.endFocus()
+                view.window?.makeFirstResponder(view)
+                let item = NSMenuItem()
+                item.tag = NSTextFinder.Action.showReplaceInterface.rawValue
                 view.performFindPanelAction(item)
             }
             bridge.expandAllSections = { [weak self, weak view] in
@@ -1497,6 +1548,30 @@ struct MarkdownTextView: NSViewRepresentable {
             bridge.collapseAllSections = { [weak self, weak view] in
                 guard let self, let view else { return }
                 self.collapseAllSections(in: view)
+            }
+            bridge.uncheckAllTasks = { [weak self, weak view] in
+                guard let self, let view, !view.hasMarkedText() else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.uncheckAllTasks(in: view.string, selection: view.selectedRange()),
+                   let safe = TableEdits.safeguarding(edit, in: view.string, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
+            }
+            bridge.deleteCheckedTasks = { [weak self, weak view] in
+                guard let self, let view, !view.hasMarkedText() else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.deleteCheckedTasks(in: view.string, selection: view.selectedRange()),
+                   let safe = TableEdits.safeguarding(edit, in: view.string, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
+            }
+            bridge.moveCheckedTasksToBottom = { [weak self, weak view] in
+                guard let self, let view, !view.hasMarkedText() else { return }
+                self.tables?.endFocus()
+                if let edit = MarkdownEdits.moveCheckedTasksToBottom(in: view.string, selection: view.selectedRange()),
+                   let safe = TableEdits.safeguarding(edit, in: view.string, spans: self.tables?.kitSpans ?? []) {
+                    self.apply(safe, in: view)
+                }
             }
         }
 
@@ -1578,7 +1653,8 @@ struct MarkdownTextView: NSViewRepresentable {
             guard !isApplying, let text, !textView.hasMarkedText() else { return true }
             if textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true { return true }
             if let tables, !tables.spans.isEmpty {
-                switch TableEdits.typing(text, replacing: range, in: textView.string as NSString, spans: tables.kitSpans) {
+                let allowFindReplace = (textView as? EditorTextView)?.isFindActive == true
+                switch TableEdits.typing(text, replacing: range, in: textView.string as NSString, spans: tables.kitSpans, allowInCellReplace: allowFindReplace) {
                 case .allow:
                     break
                 case let .edit(edit):
@@ -1723,7 +1799,7 @@ struct MarkdownTextView: NSViewRepresentable {
             }
             apply(edit, in: view)
             (view as? EditorTextView)?.animateCheckboxToggle(forParagraphAt: location)
-            if edit.replacement == "x", view.window != nil {
+            if autoSortCheckedTasks, edit.replacement == "x", view.window != nil {
                 checkboxSortTask = Task { @MainActor [weak self, weak view] in
                     try? await Task.sleep(for: .milliseconds(260))
                     guard !Task.isCancelled, let self, let view, !view.hasMarkedText(),

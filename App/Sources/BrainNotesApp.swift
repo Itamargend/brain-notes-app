@@ -56,10 +56,12 @@ struct BrainNotesApp: App {
         #else
         macWindow
         #endif
+        detachedNoteWindow
         #else
         WindowGroup {
             content
         }
+        .commands { IOSKeyboardCommands(app: app, router: router) }
         #endif
     }
 
@@ -77,6 +79,19 @@ struct BrainNotesApp: App {
         .handlesExternalEvents(matching: ["*"])
     }
 
+    private var detachedNoteWindow: some Scene {
+        WindowGroup("Note", id: "note-window", for: NoteWindowPayload.self) { $payload in
+            DetachedNoteWindowView(payload: payload)
+                .environment(app)
+                .defaultAppStorage(app.defaults)
+                .brainBlackChrome()
+                .overlay { if shouldBlur { PrivacyCover() } }
+        }
+        .defaultSize(width: 720, height: 640)
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+    }
+
     #if DEBUG
     private func noteScene<S: Scene>(_ scene: S) -> S {
         PreviewStartup.note("body", "restore=\(LaunchOptions.current.demo ? "disabled" : "automatic")")
@@ -91,6 +106,9 @@ struct BrainNotesApp: App {
             .environment(router)
             .defaultAppStorage(app.defaults)
             .brainBlackChrome()
+            #if os(iOS)
+            .preferredColorScheme(app.appearance.colorScheme)
+            #endif
             .task { await app.start(router: router) }
             #if os(macOS) && DEBUG
             .onAppear { PreviewStartup.note("scene appear") }

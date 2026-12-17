@@ -284,7 +284,6 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
         self.overlay = overlay
         self.index = index
         super.init(frame: .zero)
-        overrideUserInterfaceStyle = .dark
         backgroundColor = .clear
         accessibilityIdentifier = "editor.table"
         accessibilityContainerType = .semanticGroup
@@ -303,7 +302,7 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
         addSubview(scroller)
         scroller.addSubview(content)
 
-        plate.backgroundColor = UIColor(white: 0.28, alpha: 1)
+        plate.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : UIColor(white: 0.80, alpha: 1) }
         plate.layer.cornerRadius = TableGridMetrics.cornerRadius
         plate.layer.cornerCurve = .continuous
         plate.clipsToBounds = true
@@ -333,6 +332,10 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
         tap.delegate = self
         content.addGestureRecognizer(tap)
         content.addInteraction(UIContextMenuInteraction(delegate: self))
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: TableGridView, _) in
+            self.forgetText()
+            self.overlay?.layoutGrids()
+        }
     }
 
     @available(*, unavailable)
@@ -392,11 +395,18 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
                 let view = cells[r][c]
                 let frame = state.geometry.cellFrame(address, rightToLeft: state.rightToLeft)
                 view.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width - hairline, height: frame.height - hairline)
-                view.backgroundColor = r == 0 ? UIColor(white: 0.17, alpha: 1) : UIColor(white: 0.1, alpha: 1)
+                let isDark = traitCollection.userInterfaceStyle == .dark
+                let isFindHit = state.findHighlight == address
+                let baseFill: UIColor = isDark
+                    ? (r == 0 ? UIColor(white: 0.17, alpha: 1) : UIColor(white: 0.1, alpha: 1))
+                    : (r == 0 ? UIColor(white: 0.94, alpha: 1) : UIColor.white)
+                view.backgroundColor = isFindHit
+                    ? (UIColor(named: "AccentColor") ?? tintColor).withAlphaComponent(isDark ? 0.32 : 0.20)
+                    : baseFill
                 view.label.frame = textFrame(in: view.bounds.size)
                 let text = state.table.gridText(row: r, column: c)
                 let alignment = state.table.gridAlignment(column: c)
-                let key = "\(r == 0)\(alignment)\(state.rightToLeft)|\(text)"
+                let key = "\(isDark)\(r == 0)\(alignment)\(state.rightToLeft)|\(text)"
                 if view.painted != key {
                     view.painted = key
                     view.label.attributedText = painter.text(text, isHeader: r == 0, showsMarks: false, alignment: alignment, tableRightToLeft: state.rightToLeft)
@@ -418,6 +428,12 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
             ring.frame = frame.insetBy(dx: -0.5, dy: -0.5)
             ring.isHidden = false
             placeHandles(for: focus, state)
+        } else if let findCell = state.findHighlight {
+            let frame = cellFrameInContent(findCell, state)
+            ring.frame = frame.insetBy(dx: -0.5, dy: -0.5)
+            ring.isHidden = false
+            rowHandle.isHidden = true
+            columnHandle.isHidden = true
         } else {
             ring.isHidden = true
             rowHandle.isHidden = true
@@ -496,7 +512,7 @@ final class TableGridView: UIView, UIGestureRecognizerDelegate, UIScrollViewDele
     func hideEditor() {
         guard let editor else { return }
         editorCell = nil
-        if editor.isFirstResponder { editor.resignFirstResponder() }
+        if editor.isFirstResponder { _ = editor.resignFirstResponder() }
         editor.isHidden = true
         editor.accessibilityIdentifier = nil
     }
@@ -625,6 +641,7 @@ extension EditorTextView {
 
     var noteSelection: NSRange { selectedRange }
     var isNoteComposing: Bool { markedTextRange != nil }
+    var isFindActive: Bool { findInteraction?.isFindNavigatorVisible == true }
     func setNoteSelection(_ range: NSRange) { selectedRange = range }
     func willWriteTable() {}
 

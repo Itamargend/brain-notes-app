@@ -393,6 +393,58 @@
         }
       }
     },
+    "%lld min": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld min"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld min"
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld דקות"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "דקה אחת"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld דקות"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "2 דקות"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld needs attention": {
       "localizations": {
         "en": {
@@ -549,6 +601,22 @@
         }
       }
     },
+    "%lld of %lld completed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld completed"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld מתוך %2$lld הושלמו"
+          }
+        }
+      }
+    },
     "%lld unsynced": {
       "localizations": {
         "en": {
@@ -601,6 +669,22 @@
         }
       }
     },
+    "0 min": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 min"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 דקות"
+          }
+        }
+      }
+    },
     "1 Linked Mention": {
       "localizations": {
         "en": {
@@ -629,6 +713,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "1. רשימה ממוספרת"
+          }
+        }
+      }
+    },
+    "< 1 min": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "< 1 min"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פחות מדקה"
           }
         }
       }
@@ -937,6 +1037,22 @@
         }
       }
     },
+    "Appearance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מראה"
+          }
+        }
+      }
+    },
     "Approved — checking your GitHub account…": {
       "localizations": {
         "en": {
@@ -965,6 +1081,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "מבקש קוד מ-GitHub…"
+          }
+        }
+      }
+    },
+    "Auto-Sort Checked Items": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Sort Checked Items"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מיון אוטומטי של פריטים מסומנים"
+          }
+        }
+      }
+    },
+    "Automatically move ticked checklist items to the bottom of their list.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically move ticked checklist items to the bottom of their list."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה אוטומטית של פריטים מסומנים לתחתית הרשימה."
           }
         }
       }
@@ -1349,6 +1497,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "השינויים נשמרים במכשיר הזה ויסונכרנו ל-GitHub כשהחיבור יחזור."
+          }
+        }
+      }
+    },
+    "Characters": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Characters"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תווים"
           }
         }
       }
@@ -2105,6 +2269,22 @@
         }
       }
     },
+    "Created": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נוצר"
+          }
+        }
+      }
+    },
     "Created: %@": {
       "localizations": {
         "en": {
@@ -2133,6 +2313,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "נוכחי"
+          }
+        }
+      }
+    },
+    "Dark": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dark"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כהה"
           }
         }
       }
@@ -2357,6 +2553,58 @@
         }
       }
     },
+    "Delete %lld notes permanently?": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld note permanently?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld notes permanently?"
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "למחוק %lld פתקים לצמיתות?"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "למחוק פתק אחד לצמיתות?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "למחוק %lld פתקים לצמיתות?"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "למחוק 2 פתקים לצמיתות?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Delete All": {
       "localizations": {
         "en": {
@@ -2369,6 +2617,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מחיקת הכול"
+          }
+        }
+      }
+    },
+    "Delete Checked": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Checked"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מחיקת פריטים מסומנים"
           }
         }
       }
@@ -2401,6 +2665,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מחיקת התיקיה"
+          }
+        }
+      }
+    },
+    "Delete Permanently": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Permanently"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מחיקה לצמיתות"
           }
         }
       }
@@ -2465,6 +2745,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "למחוק את התיקיה הריקה ״%@״?"
+          }
+        }
+      }
+    },
+    "Delete “%@” permanently?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@” permanently?"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "למחוק את ״%@״ לצמיתות?"
           }
         }
       }
@@ -2537,6 +2833,22 @@
         }
       }
     },
+    "Deleted Note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted Note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתק שנמחק"
+          }
+        }
+      }
+    },
     "Deleted elsewhere. Your text was saved in Inbox.": {
       "localizations": {
         "en": {
@@ -2549,6 +2861,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "נמחק ממקום אחר. המלל שלך נשמר ב״נכנסים״."
+          }
+        }
+      }
+    },
+    "Deleted note from %@. Restore it to edit.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted note from %@. Restore it to edit."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתק שנמחק מ-⁦%@⁩. שחזר כדי לערוך."
+          }
+        }
+      }
+    },
+    "Deleted notes appear here after syncing to _trash/ in your repo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted notes appear here after syncing to _trash/ in your repo."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתקים שנמחקו מופיעים כאן לאחר סנכרון אל ⁦_trash/⁩ ב-Repo שלך."
+          }
+        }
+      }
+    },
+    "Deleted notes are stored in _trash/ in your GitHub repo until permanently deleted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted notes are stored in _trash/ in your GitHub repo until permanently deleted."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתקים שנמחקו נשמרים ב-⁦_trash/⁩ ב-Repo שלך ב-GitHub עד למחיקה לצמיתות."
           }
         }
       }
@@ -2765,6 +3125,54 @@
         }
       }
     },
+    "Edited": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edited"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נערך"
+          }
+        }
+      }
+    },
+    "Editor": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editor"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "עורך"
+          }
+        }
+      }
+    },
+    "Empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ריקון"
+          }
+        }
+      }
+    },
     "Empty folder": {
       "localizations": {
         "en": {
@@ -2857,6 +3265,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "ייצוא Markdown (⁦.md⁩)…"
+          }
+        }
+      }
+    },
+    "Export PDF…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export PDF…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ייצוא כ-PDF…"
+          }
+        }
+      }
+    },
+    "Find & Replace": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find & Replace"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חיפוש והחלפה"
           }
         }
       }
@@ -3357,6 +3797,74 @@
         }
       }
     },
+    "Imported %lld notes": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld note"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld notes"
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "יובאו %lld פתקים"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "יובא פתק אחד"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "יובאו %lld פתקים"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "יובאו 2 פתקים"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Imported 1 note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported 1 note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יובא פתק אחד"
+          }
+        }
+      }
+    },
     "Inbox": {
       "localizations": {
         "en": {
@@ -3401,6 +3909,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "ממפתח %1$lld מתוך %2$lld"
+          }
+        }
+      }
+    },
+    "It was already restored or permanently deleted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was already restored or permanently deleted."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק כבר שוחזר או נמחק לצמיתות."
           }
         }
       }
@@ -3529,6 +4053,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "סנכרון אחרון"
+          }
+        }
+      }
+    },
+    "Light": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Light"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בהיר"
           }
         }
       }
@@ -3841,6 +4381,22 @@
         }
       }
     },
+    "Move Checked to Bottom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Checked to Bottom"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברת מסומנים לתחתית"
+          }
+        }
+      }
+    },
     "Move Down": {
       "localizations": {
         "en": {
@@ -4081,6 +4637,22 @@
         }
       }
     },
+    "No Recently Deleted Notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Recently Deleted Notes"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין פתקים שנמחקו לאחרונה"
+          }
+        }
+      }
+    },
     "No Repositories Selected Yet": {
       "localizations": {
         "en": {
@@ -4301,6 +4873,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "עדיין לא"
+          }
+        }
+      }
+    },
+    "Note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתק"
+          }
+        }
+      }
+    },
+    "Note Info": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Info"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פרטי פתק"
+          }
+        }
+      }
+    },
+    "Note No Longer in Trash": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note No Longer in Trash"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק כבר לא באשפה"
+          }
+        }
+      }
+    },
+    "Note restored": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note restored"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק שוחזר"
           }
         }
       }
@@ -4641,6 +5277,22 @@
         }
       }
     },
+    "Open in New Window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in New Window"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתיחה בחלון חדש"
+          }
+        }
+      }
+    },
     "Open the note": {
       "localizations": {
         "en": {
@@ -4765,6 +5417,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "יש להדביק את הקוד אם אינו מופיע כבר, ואז להקיש על **Authorize**."
+          }
+        }
+      }
+    },
+    "Path": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Path"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נתיב"
           }
         }
       }
@@ -4965,6 +5633,22 @@
         }
       }
     },
+    "Print…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Print…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הדפסה…"
+          }
+        }
+      }
+    },
     "Privacy": {
       "localizations": {
         "en": {
@@ -5093,6 +5777,22 @@
         }
       }
     },
+    "Read Time": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read Time"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "זמן קריאה"
+          }
+        }
+      }
+    },
     "Recent notes": {
       "localizations": {
         "en": {
@@ -5105,6 +5805,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "פתקים אחרונים"
+          }
+        }
+      }
+    },
+    "Recently Deleted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Deleted"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נמחקו לאחרונה"
           }
         }
       }
@@ -5281,6 +5997,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "שחזור"
+          }
+        }
+      }
+    },
+    "Restore Note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שחזור פתק"
           }
         }
       }
@@ -5717,6 +6449,38 @@
         }
       }
     },
+    "Skipped file: looks like a secret": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped file: looks like a secret"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קובץ דולג: נראה כמו מפתח סודי"
+          }
+        }
+      }
+    },
+    "Skipped file: over 1 MB": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped file: over 1 MB"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קובץ דולג: גדול מ-1 MB"
+          }
+        }
+      }
+    },
     "Some notes from the previous repository could not be deleted from this device. Open Brain Notes again and choose Sign out and wipe in Settings before switching.": {
       "localizations": {
         "en": {
@@ -5941,6 +6705,22 @@
         }
       }
     },
+    "Sync Status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Status"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מצב סנכרון"
+          }
+        }
+      }
+    },
     "Sync now": {
       "localizations": {
         "en": {
@@ -6049,6 +6829,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מסנכרן…"
+          }
+        }
+      }
+    },
+    "System": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מערכת"
           }
         }
       }
@@ -6749,6 +7545,38 @@
         }
       }
     },
+    "This removes the note from _trash/ in your GitHub repo and can’t be undone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes the note from _trash/ in your GitHub repo and can’t be undone."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פעולה זו מסירה את הפתק מ-⁦_trash/⁩ ב-Repo שלך ב-GitHub ולא ניתן לבטלה."
+          }
+        }
+      }
+    },
+    "This removes them from _trash/ in your GitHub repo and can’t be undone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes them from _trash/ in your GitHub repo and can’t be undone."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פעולה זו מסירה אותם מ-⁦_trash/⁩ ב-Repo שלך ב-GitHub ולא ניתן לבטלה."
+          }
+        }
+      }
+    },
     "This repository is too large for Brain Notes (limit: %@ files and folders).": {
       "localizations": {
         "en": {
@@ -6989,6 +7817,22 @@
         }
       }
     },
+    "Uncheck All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uncheck All"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ביטול סימון הכול"
+          }
+        }
+      }
+    },
     "Underline": {
       "localizations": {
         "en": {
@@ -7117,6 +7961,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "ביטול הצמדת הפתק"
+          }
+        }
+      }
+    },
+    "Unsaved draft": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsaved draft"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "טיוטה שטרם נשמרה"
           }
         }
       }
@@ -7373,6 +8233,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "ברוכים הבאים אל Brain Notes"
+          }
+        }
+      }
+    },
+    "Words": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מילים"
           }
         }
       }

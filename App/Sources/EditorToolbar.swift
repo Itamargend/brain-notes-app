@@ -36,8 +36,12 @@ final class EditorBridge {
     @ObservationIgnored var undo: (() -> Void)?
     @ObservationIgnored var redo: (() -> Void)?
     @ObservationIgnored var presentFind: (() -> Void)?
+    @ObservationIgnored var presentFindAndReplace: (() -> Void)?
     @ObservationIgnored var expandAllSections: (() -> Void)?
     @ObservationIgnored var collapseAllSections: (() -> Void)?
+    @ObservationIgnored var uncheckAllTasks: (() -> Void)?
+    @ObservationIgnored var deleteCheckedTasks: (() -> Void)?
+    @ObservationIgnored var moveCheckedTasksToBottom: (() -> Void)?
     @ObservationIgnored var onQuickOpen: (() -> Void)?
     @ObservationIgnored var focusEditorAndApply: ((EditorAction?) -> Void)?
     @ObservationIgnored var onEditorFocused: (() -> Void)?
@@ -1318,12 +1322,10 @@ final class EditorKeyboardBar: UIView {
     static let targetSize: CGFloat = 44
     private static let sideMargin: CGFloat = 12
     static let gapBetween: CGFloat = 8
-    /// A faint white veil on the clear glass, so that over true black with no text behind it the capsule still has a body,
-    /// as in Notes, and isn't only a rim. Much more and the note stops showing through.
-    private static let glassTint = UIColor(white: 1, alpha: 0.08)
-    /// Ink for the tools: white, as in Notes. Set outright, so that note text passing behind the glass can't
-    /// make the system flip them dark.
-    private static let toolInk = UIColor.white
+    /// A subtle adaptive veil on the clear glass so the capsule stays legible over both OLED black and light paper.
+    private static let glassTint = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.05) }
+    /// Adaptive label ink for the bar tools across Light and Dark modes.
+    private static let toolInk = UIColor.label
 
     private(set) var formatButton: UIButton!
     private(set) var buttons: [EditorAction: UIButton] = [:]
@@ -1339,8 +1341,6 @@ final class EditorKeyboardBar: UIView {
         autoresizingMask = [.flexibleWidth]
         backgroundColor = .clear
         isOpaque = false
-        // Dark traits select the dark glass and a dark Aa menu, whatever the keyboard's window has.
-        overrideUserInterfaceStyle = .dark
         accessibilityIdentifier = "editor.bar"
         // Bar buttons don't grow with the text size: a long press shows them large instead, as in the system's own bars.
         addInteraction(UILargeContentViewerInteraction())
@@ -1412,11 +1412,9 @@ final class EditorKeyboardBar: UIView {
 
         glass.frame = bounds
         glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        glass.overrideUserInterfaceStyle = .dark
         addSubview(glass)
         actionsCapsule.contentView.addSubview(scroller)
         for capsule in [actionsCapsule] {
-            capsule.overrideUserInterfaceStyle = .dark
             capsule.translatesAutoresizingMaskIntoConstraints = false
             capsule.cornerConfiguration = .capsule()
             capsule.contentView.backgroundColor = .clear
@@ -1539,25 +1537,24 @@ final class EditorKeyboardBar: UIView {
 }
 #endif
 
-#if os(macOS)
-import AppKit
-
-/// Carries an action through the responder chain to the editor that has the focus.
-final class EditorActionSender: NSObject {
-    let action: EditorAction
-    init(_ action: EditorAction) { self.action = action }
-
-    @MainActor static func send(_ action: EditorAction) {
-        NSApp.sendAction(#selector(EditorTextView.performEditorAction(_:)), to: nil, from: EditorActionSender(action))
-    }
-}
-
-/// True while a note is open in the editor, so the Format menu can say whether it does anything.
+/// True while a note is open in the editor, so keyboard commands and menus know whether editor actions apply.
 struct EditorIsOpenKey: FocusedValueKey {
     typealias Value = Bool
 }
 
 struct EditorOpenLinkTriggerKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+struct EditorPrintTriggerKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+struct EditorExportPDFTriggerKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+struct EditorPresentFindTriggerKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
@@ -1570,6 +1567,113 @@ extension FocusedValues {
     var editorOpenLink: (() -> Void)? {
         get { self[EditorOpenLinkTriggerKey.self] }
         set { self[EditorOpenLinkTriggerKey.self] = newValue }
+    }
+
+    var editorPrint: (() -> Void)? {
+        get { self[EditorPrintTriggerKey.self] }
+        set { self[EditorPrintTriggerKey.self] = newValue }
+    }
+
+    var editorExportPDF: (() -> Void)? {
+        get { self[EditorExportPDFTriggerKey.self] }
+        set { self[EditorExportPDFTriggerKey.self] = newValue }
+    }
+
+    var editorPresentFind: (() -> Void)? {
+        get { self[EditorPresentFindTriggerKey.self] }
+        set { self[EditorPresentFindTriggerKey.self] = newValue }
+    }
+}
+
+#if os(iOS)
+/// Hardware keyboard shortcuts for iPadOS (and external keyboards on iPhone).
+struct IOSKeyboardCommands: Commands {
+    let app: AppModel
+    let router: Router
+    @FocusedValue(\.editorIsOpen) private var editorIsOpen
+    @FocusedValue(\.editorPrint) private var editorPrint
+    @FocusedValue(\.editorPresentFind) private var editorPresentFind
+
+    private var composeFolder: String? {
+        if case let .folder(path)? = router.content {
+            return path
+        }
+        if case let .folder(path)? = router.path.last(where: {
+            if case .folder = $0 { return true }
+            return false
+        }) {
+            return path
+        }
+        return nil
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Note") {
+                app.clearNoteSelection()
+                app.activePane = .editor
+                router.open(.compose(folder: composeFolder, id: UUID()))
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(app.phase != .ready || app.showsOnboarding || app.repoIssue != nil)
+
+            Button("Quick Open…") {
+                app.presentQuickSwitcher()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(!app.canPresentQuickSwitcher)
+        }
+
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") {
+                editorPrint?()
+            }
+            .keyboardShortcut("p", modifiers: .command)
+            .disabled(editorIsOpen != true)
+        }
+
+        CommandGroup(after: .textEditing) {
+            Button("Find & Replace") {
+                editorPresentFind?()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .disabled(editorIsOpen != true)
+        }
+
+        CommandGroup(after: .toolbar) {
+            Divider()
+            Button("Zoom In") {
+                app.zoomInEditor()
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canZoomInEditor)
+
+            Button("Zoom Out") {
+                app.zoomOutEditor()
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canZoomOutEditor)
+
+            Button("Actual Size") {
+                app.resetEditorZoom()
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .disabled(editorIsOpen != true || !app.canResetEditorZoom)
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+import AppKit
+
+/// Carries an action through the responder chain to the editor that has the focus.
+final class EditorActionSender: NSObject {
+    let action: EditorAction
+    init(_ action: EditorAction) { self.action = action }
+
+    @MainActor static func send(_ action: EditorAction) {
+        NSApp.sendAction(#selector(EditorTextView.performEditorAction(_:)), to: nil, from: EditorActionSender(action))
     }
 }
 
@@ -1618,6 +1722,8 @@ struct FormatCommands: Commands {
     let app: AppModel
     @FocusedValue(\.editorIsOpen) private var editorIsOpen
     @FocusedValue(\.editorOpenLink) private var editorOpenLink
+    @FocusedValue(\.editorPrint) private var editorPrint
+    @FocusedValue(\.editorExportPDF) private var editorExportPDF
 
     private func item(_ action: EditorAction) -> some View {
         Button(action.label) { EditorActionSender.send(action) }
@@ -1687,6 +1793,19 @@ struct FormatCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: .command)
             .disabled(!app.canPresentQuickSwitcher)
+        }
+
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") {
+                editorPrint?()
+            }
+            .keyboardShortcut("p", modifiers: .command)
+            .disabled(editorIsOpen != true)
+
+            Button("Export PDF…") {
+                editorExportPDF?()
+            }
+            .disabled(editorIsOpen != true)
         }
 
         CommandGroup(replacing: .undoRedo) {

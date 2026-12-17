@@ -126,6 +126,17 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(tr("Redo"), "שחזור הפעולה האחרונה")
         XCTAssertEqual(tr("delete.banner.undo"), "ביטול")
         XCTAssertEqual(tr("Hide notes when inactive"), "הסתרת פתקים כשהחלון לא פעיל")
+        XCTAssertEqual(tr("Recently Deleted"), "נמחקו לאחרונה")
+        XCTAssertEqual(tr("Note Info"), "פרטי פתק")
+        XCTAssertEqual(tr("Find & Replace"), "חיפוש והחלפה")
+        XCTAssertEqual(tr("Open in New Window"), "פתיחה בחלון חדש")
+        XCTAssertEqual(tr("Export PDF…"), "ייצוא כ-PDF…")
+        XCTAssertEqual(tr("Print…"), "הדפסה…")
+        XCTAssertEqual(tr("Appearance"), "מראה")
+        XCTAssertFalse(
+            tr("Deleted notes appear here after syncing to _trash/ in your repo.").contains("מאגר"),
+            "Hebrew copy should say Repo, never מאגר"
+        )
 
         // Verify English override for internal key never leaks into English UI
         let enPath = try XCTUnwrap(Bundle.main.path(forResource: "en", ofType: "lproj"))

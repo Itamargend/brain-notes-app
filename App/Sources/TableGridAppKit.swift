@@ -431,7 +431,10 @@ final class TableGridView: NSView {
                 let view = cells[r][c]
                 let frame = state.geometry.cellFrame(address, rightToLeft: state.rightToLeft)
                 view.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width - hairline, height: frame.height - hairline)
-                view.layer?.backgroundColor = cellFill(header: r == 0).cgColor
+                let isFindHit = state.findHighlight == address
+                view.layer?.backgroundColor = isFindHit
+                    ? NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.34 : 0.22).cgColor
+                    : cellFill(header: r == 0).cgColor
                 // A label keeps 2 points of its own on each side, which a text view with no padding doesn't.
                 view.label.frame = textFrame(in: view.bounds.size).insetBy(dx: -2, dy: 0)
                 let text = state.table.gridText(row: r, column: c)
@@ -461,6 +464,11 @@ final class TableGridView: NSView {
             ring.frame = cellFrameInContent(focus, state).insetBy(dx: -0.5, dy: -0.5)
             ring.isHidden = false
             placeHandles(for: focus, state)
+        } else if let findCell = state.findHighlight {
+            ring.frame = cellFrameInContent(findCell, state).insetBy(dx: -0.5, dy: -0.5)
+            ring.isHidden = false
+            rowHandle.isHidden = true
+            columnHandle.isHidden = true
         } else {
             ring.isHidden = true
             rowHandle.isHidden = true
@@ -588,6 +596,7 @@ extension EditorTextView {
 
     var noteSelection: NSRange { selectedRange() }
     var isNoteComposing: Bool { hasMarkedText() }
+    var isFindActive: Bool { enclosingScrollView?.isFindBarVisible == true }
     func setNoteSelection(_ range: NSRange) { setSelectedRange(range) }
     func willWriteTable() { breakUndoCoalescing() }
 

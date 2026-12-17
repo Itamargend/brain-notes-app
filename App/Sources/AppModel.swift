@@ -152,6 +152,8 @@ final class AppModel {
     static let installedKey = "bn.installed"
     /// Device-local editor text zoom scale (`0.75...2.50`, default `1.0`). Independent between iPhone and Mac.
     static let editorZoomKey = "bn.editorZoomScale"
+    /// Device-local appearance preference on iPhone/iPad (`system`, `light`, `dark`).
+    static let appearanceKey = "bn.appearance"
     static let minEditorZoomScale: CGFloat = 0.75
     static let maxEditorZoomScale: CGFloat = 2.50
     static let editorZoomStep: CGFloat = 0.10
@@ -228,6 +230,7 @@ final class AppModel {
     private(set) var folderTree: [FolderNode] = []
     private(set) var rootNotes: [IndexedNote] = []
     private(set) var pinnedNotes: [IndexedNote] = []
+    private(set) var trashedNotes: [NoteStore.TrashedNote] = []
     private(set) var inboxCount = 0
     private(set) var statuses: [PathKey: NoteSyncStatus] = [:]
     /// Bumps whenever note lists may have changed; list views reload on it.
@@ -254,6 +257,8 @@ final class AppModel {
     private(set) var sampleMode = false
     /// Device-local editor typography zoom multiplier (`0.75...2.50`, default `1.0`).
     private(set) var editorZoomScale: CGFloat = 1.0
+    /// Device-local appearance mode on iPhone/iPad (`system`, `light`, `dark`).
+    private(set) var appearance: AppAppearance = .system
     /// At most one pending validated `brainnotes://page/<path>` or Universal Link waiting for launch/sync readiness.
     private(set) var pendingPageDeepLink: NoteDeepLink?
     /// One resolved backlink mention shown in the collapsible Linked Mentions footer.
@@ -341,6 +346,22 @@ final class AppModel {
     private var startedOnce = false
     private var currentPhase: ScenePhase = .active
     private weak var openEditor: NoteEditorModel?
+    private final class WeakEditor {
+        weak var editor: NoteEditorModel?
+        init(_ editor: NoteEditorModel) { self.editor = editor }
+    }
+    private var openEditors: [WeakEditor] = []
+
+    private var liveOpenEditors: [NoteEditorModel] {
+        openEditors.removeAll { $0.editor == nil }
+        return openEditors.compactMap(\.editor)
+    }
+
+    func saveAllOpenEditors() async {
+        for editor in liveOpenEditors {
+            await editor.saveNow(self)
+        }
+    }
 
     init(options: LaunchOptions = .current,
          sessions: SessionFactory = .standard,
@@ -351,6 +372,7 @@ final class AppModel {
         self.defaults = defaults ?? Self.launchDefaults(for: options)
         let savedZoom = self.defaults.double(forKey: Self.editorZoomKey)
         self.editorZoomScale = savedZoom > 0 ? Self.clampedEditorZoom(CGFloat(savedZoom)) : 1.0
+        self.appearance = self.defaults.string(forKey: Self.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .system
         self.webSession = webSession ?? (options.demo || !sessions.usesSystemSideEffects ? .inert() : .system())
         self.usesSystemClipboard = !options.demo && sessions.usesSystemSideEffects
         if options.screen == "search" {
@@ -788,6 +810,7 @@ final class AppModel {
         folderTree = []
         rootNotes = []
         pinnedNotes = []
+        trashedNotes = []
         inboxCount = 0
         statuses = [:]
         selectedNotePaths = []
@@ -877,6 +900,7 @@ final class AppModel {
         folderTree = []
         rootNotes = []
         pinnedNotes = []
+        trashedNotes = []
         inboxCount = 0
         statuses = [:]
         snapshot = SyncSnapshot()
@@ -896,6 +920,7 @@ final class AppModel {
         activeEditorUndo = nil
         activeEditorRedo = nil
         openEditor = nil
+        openEditors = []
         activeEditorPath = nil
         selectedNotePaths = []
         selectionAnchor = nil
@@ -1868,7 +1893,7 @@ final class AppModel {
     }
 
     private func openResolvedDeepLinkNote(_ resolvedPath: String, router: Router) async {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         let folder = SearchIndex.folder(of: resolvedPath)
         let parentRoute: Route
         if folder.isEmpty {
@@ -2044,7 +2069,7 @@ final class AppModel {
                 return
             }
 
-            await openEditor?.saveNow(self)
+            await saveAllOpenEditors()
             let previousRepoId = previous.repo.repoId
             let previousSpotlight = spotlightTask
             dropSession()
@@ -2218,9 +2243,13 @@ final class AppModel {
                     }
                     self.backlinkRevision += 1
                     self.scheduleSpotlightMove(from: from, to: to, for: s)
-                    if let editor = self.openEditor, let openPath = editor.path, sameBytes(openPath, from) {
-                        editor.moved(to: to)
-                        self.activeEditorPath = to
+                    for editor in self.liveOpenEditors {
+                        if let openPath = editor.path, sameBytes(openPath, from) {
+                            editor.moved(to: to)
+                            if self.openEditor === editor {
+                                self.activeEditorPath = to
+                            }
+                        }
                     }
                     if let r = self.router {
                         if case let .note(openPath)? = r.detail, sameBytes(openPath, from) {
@@ -2262,8 +2291,8 @@ final class AppModel {
         let files = s.store.files
         let prefsStore = FileListPreferencesStore(store: s.store)
         let prefsGenBefore = listPreferencesGeneration
-        let (noteStatuses, emptyFolders, placeholderFolders, loadedPrefs) = await Task.detached {
-            (journal.statuses(), files.emptyFolders(), store.activePlaceholderFolders(), prefsStore.load())
+        let (noteStatuses, emptyFolders, placeholderFolders, loadedPrefs, trashed) = await Task.detached {
+            (journal.statuses(), files.emptyFolders(), store.activePlaceholderFolders(), prefsStore.load(), store.trashedNotes())
         }.value
         // The session can change during those waits: sample notes must not land in the live lists, or the reverse.
         guard session === s else { return }
@@ -2271,6 +2300,7 @@ final class AppModel {
         folders = folderTree.filter { !PathPolicy.isInbox($0.name) }
         rootNotes = root
         pinnedNotes = pinned
+        trashedNotes = trashed
         inboxCount = paths.filter(PathPolicy.isInInbox).count
         statuses = noteStatuses
         if listPreferencesGeneration == prefsGenBefore {
@@ -2553,7 +2583,7 @@ final class AppModel {
     /// Opens a linked note from the Backlinks footer (pushes on iPhone so Back returns cleanly; updates list & detail on Mac).
     func openLinkedNote(path: String, router: Router) async {
         guard PathPolicy.isVisible(path), !FolderPlaceholder.isPlaceholder(path) else { return }
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         if router.usesStack {
             router.open(.note(path))
         } else {
@@ -2600,6 +2630,12 @@ final class AppModel {
 
     func resetEditorZoom() {
         setEditorZoomScale(1.0)
+    }
+
+    func setAppearance(_ next: AppAppearance) {
+        guard next != appearance else { return }
+        appearance = next
+        defaults.set(next.rawValue, forKey: Self.appearanceKey)
     }
 
     func status(of path: String) -> NoteSyncStatus { statuses[PathKey(path)] ?? .synced }
@@ -2724,7 +2760,7 @@ final class AppModel {
                 box.id = UIApplication.shared.beginBackgroundTask(withName: "evict") { box.end() }
                 #endif
                 Task {
-                    await openEditor?.saveNow(self)
+                    await saveAllOpenEditors()
                     for task in tasksToAwait {
                         await task.value
                     }
@@ -2739,7 +2775,7 @@ final class AppModel {
             }
         case .inactive:
             // Whatever is being typed is saved the moment the app stops being in front.
-            Task { await openEditor?.saveNow(self) }
+            Task { await saveAllOpenEditors() }
             #if os(macOS)
             if repoIssue == nil, s.isDemo || sessionOwnerVerifiedThisLaunch {
                 Task { await s.engine.sync(.leftNote) }
@@ -2761,7 +2797,7 @@ final class AppModel {
         box.id = UIApplication.shared.beginBackgroundTask(withName: "flush") { box.end() }
         #endif
         Task {
-            await openEditor?.saveNow(self)
+            await saveAllOpenEditors()
             for task in tasksToAwait {
                 await task.value
             }
@@ -2781,12 +2817,15 @@ final class AppModel {
     func editorAppeared(_ editor: NoteEditorModel) {
         openEditor = editor
         activeEditorPath = editor.path
+        openEditors.removeAll { $0.editor == nil || $0.editor === editor }
+        openEditors.append(WeakEditor(editor))
     }
 
     func editorDisappeared(_ editor: NoteEditorModel) {
+        openEditors.removeAll { $0.editor == nil || $0.editor === editor }
         if openEditor === editor {
-            openEditor = nil
-            activeEditorPath = nil
+            openEditor = liveOpenEditors.last
+            activeEditorPath = openEditor?.path
         }
     }
 
@@ -2879,12 +2918,16 @@ final class AppModel {
         switch record {
         case let .delete(snapshots, placeholders):
             let targetPaths = snapshots.map(\.path)
-            if let editor = openEditor, let openPath = editor.path,
-               targetPaths.contains(where: { PathPolicy.sameLocation($0, openPath) }) {
-                editor.discardForDelete()
-                openEditor = nil
-                activeEditorPath = nil
-                router?.replaceTop(with: nil)
+            for editor in liveOpenEditors {
+                if let openPath = editor.path,
+                   targetPaths.contains(where: { PathPolicy.sameLocation($0, openPath) }) {
+                    editor.discardForDelete()
+                    if openEditor === editor {
+                        openEditor = liveOpenEditors.first { $0 !== editor }
+                        activeEditorPath = openEditor?.path
+                        router?.replaceTop(with: nil)
+                    }
+                }
             }
             for snap in snapshots {
                 do {
@@ -3049,13 +3092,17 @@ final class AppModel {
         }
         let unique = Self.uniquePaths(paths)
         if !unique.isEmpty {
+            if liveOpenEditors.count > 1 {
+                self.changedPaths = unique
+                self.changeTick += 1
+            }
             await updateBacklinks(forPaths: unique, in: s)
             scheduleSpotlightUpdate(paths: unique, for: s)
         }
     }
 
     func isPinned(_ path: String) -> Bool {
-        if let editor = openEditor, let openPath = editor.path, sameBytes(openPath, path) {
+        if let editor = liveOpenEditors.first(where: { $0.path.map { sameBytes($0, path) } == true }) {
             return editor.isPinned
         }
         return pinnedNotes.contains { sameBytes($0.path, path) }
@@ -3070,9 +3117,10 @@ final class AppModel {
         guard !unique.isEmpty, let s = session else { return }
         let previousStates = unique.map { PinStateRecord(path: $0, wasPinned: isPinned($0)) }
         for path in unique {
-            if let editor = openEditor, let openPath = editor.path, sameBytes(openPath, path) {
-                if editor.isPinned != pinned {
-                    await editor.togglePinned(app: self)
+            let matchingEditors = liveOpenEditors.filter { $0.path.map { sameBytes($0, path) } == true }
+            if let primary = matchingEditors.first {
+                if primary.isPinned != pinned {
+                    await primary.togglePinned(app: self)
                 }
                 continue
             }
@@ -3094,7 +3142,7 @@ final class AppModel {
     }
 
     func duplicateNotes(paths: [String]) async -> [String] {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         let unique = Self.uniquePaths(paths)
         guard !unique.isEmpty, let s = session else { return [] }
         let created: [String] = await Task.detached {
@@ -3114,16 +3162,16 @@ final class AppModel {
     }
 
     func moveNotes(paths: [String], toFolder folder: String) async -> [String] {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         let unique = Self.uniquePaths(paths)
         guard !unique.isEmpty, let s = session else { return [] }
         let cleanDest = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let openEditorCurrent = openEditor?.path
+        let openEditorPaths = liveOpenEditors.compactMap(\.path)
         let pairs: [(from: String, to: String)] = await Task.detached {
             var relocated: [(from: String, to: String)] = []
             var vacatedFolders: [String] = []
             for requested in unique {
-                let currentPath = (openEditorCurrent.map { sameBytes($0, requested) } == true ? openEditorCurrent : nil) ?? requested
+                let currentPath = openEditorPaths.first(where: { sameBytes($0, requested) }) ?? requested
                 let sourceFolder = SearchIndex.folder(of: currentPath)
                 if PathPolicy.sameLocation(sourceFolder, cleanDest) {
                     relocated.append((from: currentPath, to: currentPath))
@@ -3165,7 +3213,7 @@ final class AppModel {
         guard !unique.isEmpty, let s = session else { return [] }
         var items: [String] = []
         for path in unique {
-            if let editor = openEditor, let openPath = editor.path, sameBytes(openPath, path) {
+            if let editor = liveOpenEditors.first(where: { $0.path.map { sameBytes($0, path) } == true }) {
                 items.append(editor.cleanShareText)
                 continue
             }
@@ -3222,7 +3270,7 @@ final class AppModel {
     }
 
     func renameFolder(path folder: String, to newName: String) async -> Result<String, NoteStore.FolderProblem> {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         guard let s = session else { return .failure(.notAllowed) }
         let beforePaths = await notePaths(underFolder: folder)
         let localResult: Result<String, NoteStore.FolderProblem> = await Task.detached {
@@ -3250,7 +3298,7 @@ final class AppModel {
     }
 
     func moveFolderResult(path folder: String, into parent: String) async -> Result<String, NoteStore.FolderProblem> {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         guard let s = session else { return .failure(.notAllowed) }
         let cleanParent = parent.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let beforePaths = await notePaths(underFolder: folder)
@@ -3282,7 +3330,16 @@ final class AppModel {
 
     private func updateRoutesAfterFolderRelocation(from oldFolder: String, to newFolder: String) {
         guard !sameBytes(oldFolder, newFolder) else { return }
-        openEditor?.folderRelocated(from: oldFolder, to: newFolder)
+        for editor in liveOpenEditors {
+            editor.folderRelocated(from: oldFolder, to: newFolder)
+            if let notePath = editor.path, PathPolicy.isInsideFolder(notePath, folder: oldFolder) {
+                let rebased = PathPolicy.rebasePath(notePath, from: oldFolder, to: newFolder)
+                editor.moved(to: rebased)
+                if openEditor === editor {
+                    activeEditorPath = rebased
+                }
+            }
+        }
         func rebaseFolder(_ current: String) -> String? {
             if PathPolicy.sameLocation(current, oldFolder) { return newFolder }
             if PathPolicy.isInsideFolder(current, folder: oldFolder) {
@@ -3297,7 +3354,6 @@ final class AppModel {
             if case let .note(notePath)? = r.detail, PathPolicy.isInsideFolder(notePath, folder: oldFolder) {
                 let rebased = PathPolicy.rebasePath(notePath, from: oldFolder, to: newFolder)
                 r.detail = .note(rebased)
-                openEditor?.moved(to: rebased)
                 activeEditorPath = rebased
             } else if case let .compose(folder: current?, id: id)? = r.detail, let rebased = rebaseFolder(current) {
                 r.detail = .compose(folder: rebased, id: id)
@@ -3309,7 +3365,6 @@ final class AppModel {
                     return route
                 case let .note(notePath) where PathPolicy.isInsideFolder(notePath, folder: oldFolder):
                     let rebased = PathPolicy.rebasePath(notePath, from: oldFolder, to: newFolder)
-                    openEditor?.moved(to: rebased)
                     activeEditorPath = rebased
                     return .note(rebased)
                 case let .compose(folder: current?, id: id):
@@ -3326,9 +3381,13 @@ final class AppModel {
     }
 
     private func updateRoutesAfterNoteMove(from oldPath: String, to newPath: String, destinationFolder: String) {
-        if let editor = openEditor, let openPath = editor.path, sameBytes(openPath, oldPath) {
-            editor.moved(to: newPath)
-            activeEditorPath = newPath
+        for editor in liveOpenEditors {
+            if let openPath = editor.path, sameBytes(openPath, oldPath) {
+                editor.moved(to: newPath)
+                if openEditor === editor {
+                    activeEditorPath = newPath
+                }
+            }
         }
         if let r = router {
             if case let .note(openPath)? = r.detail, sameBytes(openPath, oldPath) {
@@ -3367,6 +3426,115 @@ final class AppModel {
         syncImmediatelyIfReady()
     }
 
+    // MARK: recently deleted (_trash/)
+
+    @discardableResult
+    func restoreFromTrash(path trashPath: String, router: Router?) async -> String? {
+        guard let s = session, PathPolicy.isInTrash(trashPath) else { return nil }
+        let restored: String? = await Task.detached {
+            try? s.store.restoreFromTrash(path: trashPath)
+        }.value
+        guard let restored else { return nil }
+        if let r = router {
+            if case let .trashedNote(openPath)? = r.detail, sameBytes(openPath, trashPath) {
+                r.detail = nil
+            }
+            if r.usesStack, case let .trashedNote(openPath)? = r.path.last, sameBytes(openPath, trashPath) {
+                r.path.removeLast()
+            }
+        }
+        await noteSaved(changedPaths: [restored])
+        showDeepLinkNotice(String(localized: "Note restored"))
+        syncImmediatelyIfReady()
+        return restored
+    }
+
+    func deletePermanentlyFromTrash(path trashPath: String, router: Router?) async {
+        guard let s = session, PathPolicy.isInTrash(trashPath) else { return }
+        do {
+            try await Task.detached { try s.store.deletePermanentlyFromTrash(path: trashPath) }.value
+        } catch {
+            log.error("permanent trash delete failed")
+            return
+        }
+        if let r = router {
+            if case let .trashedNote(openPath)? = r.detail, sameBytes(openPath, trashPath) {
+                r.detail = nil
+            }
+            if r.usesStack, case let .trashedNote(openPath)? = r.path.last, sameBytes(openPath, trashPath) {
+                r.path.removeLast()
+            }
+        }
+        await noteSaved()
+        syncImmediatelyIfReady()
+    }
+
+    func emptyTrash(router: Router?) async {
+        guard let s = session else { return }
+        let removed: [String] = await Task.detached {
+            (try? s.store.emptyTrash()) ?? []
+        }.value
+        guard !removed.isEmpty else { return }
+        if let r = router {
+            if case .trashedNote? = r.detail {
+                r.detail = nil
+            }
+            if r.usesStack {
+                r.path.removeAll { route in
+                    if case .trashedNote = route { return true }
+                    return false
+                }
+            }
+        }
+        await noteSaved()
+        syncImmediatelyIfReady()
+    }
+
+    // MARK: external file import (Drag-and-Drop)
+
+    @discardableResult
+    func importExternalFiles(urls: [URL], intoFolder folder: String) async -> [String] {
+        guard let s = session, !urls.isEmpty else { return [] }
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let (imported, skippedSecrets, skippedTooLarge) = await Task.detached(priority: .userInitiated) { () -> ([String], Int, Int) in
+            let read = ExternalNoteFileReader.readValidatedFiles(from: urls)
+            var created: [String] = []
+            var secrets = 0
+            var tooLarge = read.skippedTooLarge
+            for file in read.files {
+                if let outcome = try? s.store.importMarkdownNote(suggestedName: file.name, text: file.text, intoFolder: cleanFolder) {
+                    switch outcome {
+                    case let .imported(path):
+                        created.append(path)
+                    case .skippedSecret:
+                        secrets += 1
+                    case .skippedTooLarge:
+                        tooLarge += 1
+                    case .skippedInvalid:
+                        break
+                    }
+                }
+            }
+            return (created, secrets, tooLarge)
+        }.value
+
+        guard session === s else { return [] }
+        if !imported.isEmpty {
+            await noteSaved(changedPaths: imported)
+            syncImmediatelyIfReady()
+            if imported.count == 1 {
+                showDeepLinkNotice(String(localized: "Imported 1 note"))
+            } else {
+                showDeepLinkNotice(String(localized: "Imported \(imported.count) notes"))
+            }
+        } else if skippedSecrets > 0 {
+            showDeepLinkNotice(String(localized: "Skipped file: looks like a secret"))
+        } else if skippedTooLarge > 0 {
+            showDeepLinkNotice(String(localized: "Skipped file: over 1 MB"))
+        }
+        return imported
+    }
+
     /// Deletes one or more notes.
     ///
     /// Default (parked): Apple Notes–style — store delete now, list closes the gap, short Undo chip.
@@ -3375,18 +3543,20 @@ final class AppModel {
     func requestDelete(paths: [String], intensity: BlackHoleIntensity? = nil) async {
         var unique = Self.uniquePaths(paths)
         guard !unique.isEmpty, let s = session else { return }
-        // Flush any open editor being deleted before snapshotting, then mark it deleted so `.onDisappear -> finish()`
+        // Flush any open editors being deleted before snapshotting, then mark them deleted so `.onDisappear -> finish()`
         // never resurrects unsaved edits or triggers a premature background sync during the Undo window.
-        if let editor = openEditor, let openPath = editor.path,
-           let matchIndex = unique.firstIndex(where: { PathPolicy.sameLocation($0, openPath) }) {
-            await editor.saveNow(self)
-            if let latestPath = editor.path {
-                unique[matchIndex] = latestPath
-            }
-            editor.discardForDelete()
-            if openEditor === editor {
-                openEditor = nil
-                activeEditorPath = nil
+        for editor in liveOpenEditors {
+            if let openPath = editor.path,
+               let matchIndex = unique.firstIndex(where: { PathPolicy.sameLocation($0, openPath) }) {
+                await editor.saveNow(self)
+                if let latestPath = editor.path {
+                    unique[matchIndex] = latestPath
+                }
+                editor.discardForDelete()
+                if openEditor === editor {
+                    openEditor = liveOpenEditors.first { $0 !== editor }
+                    activeEditorPath = openEditor?.path
+                }
             }
         }
         // A second delete while Undo is up ends the previous offer (notes already gone).
@@ -4069,7 +4239,7 @@ final class AppModel {
     /// Saves any open editor buffer to disk first, then answers whether the local journal has unsynced edits so the UI
     /// can warn and require explicit confirmation before switching repositories.
     func checkUnsyncedBeforeRepoSwitch() async -> Bool {
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         return hasUnsyncedEdits
     }
 
@@ -4084,7 +4254,7 @@ final class AppModel {
             await leaveSampleNotes()
             return
         }
-        await openEditor?.saveNow(self)
+        await saveAllOpenEditors()
         guard account != nil || options.demo else { return }
         stopAccessPollingFlags()
         activeAccessMode = nil
@@ -4208,7 +4378,7 @@ struct SessionFactory {
 
     private static var deviceLabel: String {
         #if os(iOS)
-        "iphone"
+        UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         #else
         "mac"
         #endif
@@ -4245,6 +4415,8 @@ enum Route: Hashable {
     case rootNotes
     case folder(String)
     case inbox
+    case trash
+    case trashedNote(String)
     case note(String)
     /// New note. The folder is nil for the home screen: the note goes to `_inbox`.
     case compose(folder: String?, id: UUID)
@@ -4255,13 +4427,41 @@ enum Route: Hashable {
 
 @MainActor @Observable
 final class Router {
-    let usesStack: Bool
+    private(set) var usesStack: Bool
     var path: [Route] = []
-    /// Mac: middle column (a list) and right column (a note or a detail).
+    /// Mac and iPad regular width: middle column (a list) and right column (a note or a detail).
     var content: Route?
     var detail: Route?
 
     init(usesStack: Bool) { self.usesStack = usesStack }
+
+    /// Adapts navigation state smoothly when an iPad window resizes between Regular (3-column split) and Compact (stack).
+    func setUsesStack(_ stack: Bool) {
+        guard usesStack != stack else { return }
+        if stack {
+            var nextPath: [Route] = []
+            if let c = content { nextPath.append(c) }
+            if let d = detail { nextPath.append(d) }
+            path = nextPath
+            usesStack = true
+        } else {
+            var nextContent: Route?
+            var nextDetail: Route?
+            for route in path {
+                switch route {
+                case .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
+                    nextContent = route
+                    nextDetail = nil
+                case .note, .trashedNote, .compose, .attentionItem, .settings:
+                    nextDetail = route
+                }
+            }
+            content = nextContent ?? content ?? .allNotes
+            detail = nextDetail
+            path = []
+            usesStack = false
+        }
+    }
 
     func open(_ route: Route) {
         if usesStack {
@@ -4269,10 +4469,10 @@ final class Router {
             return
         }
         switch route {
-        case .allNotes, .rootNotes, .folder, .inbox, .attention:
+        case .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
             content = route
             detail = nil
-        case .note, .compose, .attentionItem, .settings:
+        case .note, .trashedNote, .compose, .attentionItem, .settings:
             detail = route
         }
     }

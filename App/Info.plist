@@ -19,5 +19,18 @@
 			</array>
 		</dict>
 	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Brain Notes Drag Payload</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.itamargendelman.brainnotes.drag-payload</string>
+		</dict>
+	</array>
 </dict>
 </plist>

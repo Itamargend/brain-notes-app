@@ -462,6 +462,7 @@ import Testing
         #expect(model.contains("static let sampleModeKey = \"bn.sampleMode\""))
         #expect(model.contains("static let installedKey = \"bn.installed\""))
         #expect(model.contains("static let editorZoomKey = \"bn.editorZoomScale\""))
+        #expect(model.contains("static let appearanceKey = \"bn.appearance\""))
         let writes = model.split(separator: "\n").filter { $0.contains("defaults.set(") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
         #expect(Set(writes) == [
@@ -469,6 +470,7 @@ import Testing
             "defaults.set(true, forKey: Self.sampleModeKey)",
             "defaults.set(true, forKey: Self.installedKey)",
             "defaults.set(Double(next), forKey: Self.editorZoomKey)",
+            "defaults.set(next.rawValue, forKey: Self.appearanceKey)",
         ])
         for (path, text) in all where path.contains("/App/Sources/") {
             for line in text.split(separator: "\n") where line.contains("@AppStorage(") {

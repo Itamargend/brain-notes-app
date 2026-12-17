@@ -767,7 +767,9 @@ public final class NoteStore: @unchecked Sendable {
     public func delete(path: String) throws {
         let time = now()
         // The copy comes first: if it cannot be made, nothing has been deleted yet.
-        if let op = journal.outbox().first(where: { sameBytes($0.path, path) }),
+        // Never duplicate an already-trashed file back into `_trash/`.
+        if !PathPolicy.isInTrash(path),
+           let op = journal.outbox().first(where: { sameBytes($0.path, path) }),
            op.kind == .edit || op.kind == .move,
            let text = op.content, !sameDoc(text, journal.file(path)?.baseText) {
             try keepInTrash(op.movedFrom ?? path, text: text, time: time)
@@ -862,6 +864,142 @@ public final class NoteStore: @unchecked Sendable {
             return freePath(tree.respell("_trash/unsynced-\(Self.slug(original))-\(stamp).md"), tree)
         }
         try save(path: path, text: text)
+    }
+
+    // MARK: recently deleted (_trash/)
+
+    /// A soft-deleted note synced in `_trash/`, browsable read-only for recovery or permanent deletion.
+    public struct TrashedNote: Sendable, Equatable, Identifiable {
+        public var id: String { path }
+        public let path: String
+        public let originalPath: String
+        public let originalFolder: String
+        public let title: String
+        public let snippet: String
+        public let deletedAt: Date?
+
+        public init(path: String, originalPath: String, originalFolder: String, title: String, snippet: String, deletedAt: Date?) {
+            self.path = path
+            self.originalPath = originalPath
+            self.originalFolder = originalFolder
+            self.title = title
+            self.snippet = snippet
+            self.deletedAt = deletedAt
+        }
+    }
+
+    /// Lists every active note currently stored in `_trash/`, newest first.
+    /// `_trash/` stays strictly excluded from `SearchIndex`, Spotlight, Quick Switcher, and deep links.
+    public func trashedNotes() -> [TrashedNote] {
+        let rows = (try? journal.queue.read { db in
+            try Journal.activeFileRows(db).filter { $0.local && PathPolicy.isInTrash($0.path) && !FolderPlaceholder.isPlaceholder($0.path) }
+        }) ?? []
+        var items: [TrashedNote] = []
+        items.reserveCapacity(rows.count)
+        for row in rows {
+            guard let text = try? files.readText(row.path) else { continue }
+            let original = PathPolicy.originalPathFromTrash(row.path) ?? row.path
+            let folder = SearchIndex.folder(of: original)
+            let title = NoteText.title(of: text, path: original)
+            let snippet = NoteText.snippet(of: text, title: title)
+            items.append(TrashedNote(
+                path: row.path,
+                originalPath: original,
+                originalFolder: folder,
+                title: title,
+                snippet: snippet,
+                deletedAt: row.modified
+            ))
+        }
+        items.sort { a, b in
+            switch (a.deletedAt, b.deletedAt) {
+            case let (da?, db?) where da != db: return da > db
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            }
+        }
+        return items
+    }
+
+    /// Restores a note from `_trash/` back to its original folder (or top-level Notes if the original path is invalid),
+    /// picking a non-clashing filename if a live note already sits there, and permanently deletes the `_trash/` copy.
+    @discardableResult
+    public func restoreFromTrash(path trashPath: String) throws -> String {
+        guard PathPolicy.isInTrash(trashPath),
+              let text = try files.readText(trashPath) else {
+            throw FileStoreError.invalidPath
+        }
+        let original = PathPolicy.originalPathFromTrash(trashPath) ?? ""
+        let title = NoteText.title(of: text, path: original.isEmpty ? trashPath : original)
+        let preferred: String
+        if !original.isEmpty,
+           PathPolicy.isVisible(original),
+           !FolderPlaceholder.isPlaceholder(original),
+           FileStore.nameFits(original) {
+            preferred = original
+        } else {
+            preferred = PathPolicy.fileName(fromFirstLine: title) + ".md"
+        }
+        let destination = try journal.queue.read { db -> String in
+            let active = try Journal.activeFileRows(db).map(\.path)
+            let tree = PathIndex(active)
+            return freePath(tree.respell(preferred), tree)
+        }
+        let restored = try save(path: destination, text: text, editingFrom: nil, updateIndex: true, lockName: true)
+        try deletePermanentlyFromTrash(path: trashPath)
+        return restored
+    }
+
+    /// Permanently deletes a single file from `_trash/` (both locally and on GitHub at next sync, without nesting `_trash/_trash/`).
+    public func deletePermanentlyFromTrash(path trashPath: String) throws {
+        guard PathPolicy.isInTrash(trashPath) else {
+            throw FileStoreError.invalidPath
+        }
+        try delete(path: trashPath)
+    }
+
+    /// Permanently deletes every note currently in `_trash/`. Returns the deleted `_trash/` paths.
+    @discardableResult
+    public func emptyTrash() throws -> [String] {
+        let items = trashedNotes()
+        var removed: [String] = []
+        for item in items {
+            try deletePermanentlyFromTrash(path: item.path)
+            removed.append(item.path)
+        }
+        return removed
+    }
+
+    // MARK: external file import (.md / .txt drag-and-drop)
+
+    public enum ImportOutcome: Sendable, Equatable {
+        case imported(path: String)
+        case skippedSecret
+        case skippedTooLarge
+        case skippedInvalid
+    }
+
+    /// Imports external `.md` / `.txt` text into `folder` (`""` for top-level Notes, `_inbox` for Inbox),
+    /// sanitizing the filename, avoiding collisions, enforcing `maxNoteBytes`, and blocking secret-like content.
+    public func importMarkdownNote(suggestedName: String, text: String, intoFolder folder: String) throws -> ImportOutcome {
+        guard text.utf8.count <= maxNoteBytes else { return .skippedTooLarge }
+        if SecretScan.scan(text) != nil { return .skippedSecret }
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if !cleanFolder.isEmpty, !PathPolicy.isInbox(cleanFolder), !PathPolicy.canHoldNotes(folder: cleanFolder) {
+            return .skippedInvalid
+        }
+        let fallbackTitle = NoteText.title(of: text, path: "Untitled.md")
+        let stem = PathPolicy.fileName(fromFirstLine: suggestedName.isEmpty ? fallbackTitle : suggestedName)
+        let preferred = cleanFolder.isEmpty ? "\(stem).md" : "\(cleanFolder)/\(stem).md"
+        guard PathPolicy.isVisible(preferred), FileStore.nameFits(preferred) else { return .skippedInvalid }
+        let destination = try journal.queue.read { db -> String in
+            let active = try Journal.activeFileRows(db).map(\.path)
+            let tree = PathIndex(active)
+            return freePath(tree.respell(preferred), tree)
+        }
+        let saved = try save(path: destination, text: text, editingFrom: nil, updateIndex: true, lockName: true)
+        return .imported(path: saved)
     }
 
     // MARK: index

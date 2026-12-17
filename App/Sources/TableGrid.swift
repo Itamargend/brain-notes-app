@@ -162,6 +162,8 @@ struct TableGridState: Equatable {
     var rightToLeft: Bool
     /// The cell being edited, if it is in this grid.
     var focus: GridCell?
+    /// The cell highlighted by Find-in-Note (`⌘F`), if a match lands inside this grid.
+    var findHighlight: GridCell? = nil
     /// Where the note's text starts and how wide the text view is: the grid lines up with the text.
     var textLeft: CGFloat
     var width: CGFloat
@@ -277,6 +279,7 @@ final class TableOverlay: NSObject {
 
     private(set) var grids: [TableGridView] = []
     private(set) var focus: TableCellAddress?
+    private(set) var findHighlight: TableCellAddress?
     /// While a table has the focus its columns keep their widths, or the whole grid would shift under each keystroke.
     private var frozen: (table: Int, widths: [CGFloat])?
     /// The open run of typing.
@@ -407,6 +410,7 @@ final class TableOverlay: NSObject {
                               geometry: geometry(of: span.table, index: index),
                               rightToLeft: span.rightToLeft,
                               focus: focus?.table == index ? focus?.cell : nil,
+                              findHighlight: findHighlight?.table == index ? findHighlight?.cell : nil,
                               textLeft: view.textLeftEdge,
                               width: view.bounds.width)
     }
@@ -541,9 +545,31 @@ final class TableOverlay: NSObject {
     /// back, or a cell took the focus.
     func settleSelection(_ selection: NSRange, isFirstResponder: Bool) -> NSRange? {
         guard !isApplying, !spans.isEmpty else {
-            if !isApplying { lastSelection = selection }
+            if !isApplying {
+                lastSelection = selection
+                clearFindHighlightIfNeeded()
+            }
             return nil
         }
+        // While Find / Find & Replace is open, allow non-empty match ranges inside a table cell to stay selected
+        // and visually highlight + scroll to that cell inside the interactive TableGridView.
+        if let view = textView, view.isFindActive, selection.length > 0,
+           let match = TableEdits.cell(containing: selection, in: view.noteText, spans: kitSpans),
+           spans.indices.contains(match.table),
+           !preview.isFolded(location: spans[match.table].range.location) {
+            let addr = TableCellAddress(table: match.table, cell: GridCell(row: match.row, column: match.column))
+            let changed = findHighlight != addr
+            findHighlight = addr
+            lastSelection = selection
+            if changed {
+                layoutGrids()
+            }
+            if grids.indices.contains(match.table) {
+                grids[match.table].reveal(addr.cell)
+            }
+            return nil
+        }
+        clearFindHighlightIfNeeded()
         switch TableEdits.caret(selection, previous: lastSelection, tables: tableRanges) {
         case .stays:
             lastSelection = selection
@@ -561,6 +587,12 @@ final class TableOverlay: NSObject {
             enter(table: table, atStart: atStart)
             return nil
         }
+    }
+
+    private func clearFindHighlightIfNeeded() {
+        guard findHighlight != nil else { return }
+        findHighlight = nil
+        layoutGrids()
     }
 
     /// A selection that holds a table holds all of it, and the grid shows it: its source has nothing to highlight.

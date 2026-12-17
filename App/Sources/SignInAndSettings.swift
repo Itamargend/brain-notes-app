@@ -947,6 +947,22 @@ struct SettingsView: View {
         )
     }
 
+    #if os(iOS)
+    private var appearanceBinding: Binding<AppAppearance> {
+        Binding(
+            get: { app.appearance },
+            set: { app.setAppearance($0) }
+        )
+    }
+    #endif
+
+    private var autoSortCheckedBinding: Binding<Bool> {
+        Binding(
+            get: { app.listPreferences.autoSortCheckedTasks },
+            set: { newValue in app.updateListPreferences { $0.autoSortCheckedTasks = newValue } }
+        )
+    }
+
     private var isSignedOut: Bool {
         if case .signedOut = app.snapshot.state { return true }
         return false
@@ -1015,6 +1031,22 @@ struct SettingsView: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("settings.reSignInError")
                 }
+            }
+            Section {
+                #if os(iOS)
+                Picker("Appearance", selection: appearanceBinding) {
+                    ForEach(AppAppearance.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .accessibilityIdentifier("settings.appearance")
+                #endif
+                Toggle("Auto-Sort Checked Items", isOn: autoSortCheckedBinding)
+                    .accessibilityIdentifier("settings.autoSortChecked")
+            } header: {
+                Text("Editor")
+            } footer: {
+                Text("Automatically move ticked checklist items to the bottom of their list.")
             }
             #if os(macOS)
             Section {

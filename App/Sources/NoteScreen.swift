@@ -229,21 +229,32 @@ final class NoteEditorModel {
 struct NoteScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    #endif
     @State private var model: NoteEditorModel
     @State private var bridge = EditorBridge()
     @State private var showingMoveSheet = false
-    @State private var showingCreatedTimestamp = false
+    @State private var showingNoteInfo = false
     @State private var backlinksExpanded = false
     private let autofocusOnOpen: Bool
+    private let isDetachedWindow: Bool
 
-    init(path: String, startEditing: Bool = LaunchOptions.current.screen == "edit" || LaunchOptions.current.screen == "live" || LaunchOptions.current.screen == "table" || LaunchOptions.current.isEditorSpike) {
+    init(
+        path: String,
+        startEditing: Bool = LaunchOptions.current.screen == "edit" || LaunchOptions.current.screen == "live" || LaunchOptions.current.screen == "table" || LaunchOptions.current.isEditorSpike,
+        isDetachedWindow: Bool = false
+    ) {
         _model = State(initialValue: NoteEditorModel(path: path, newNoteFolder: nil))
         self.autofocusOnOpen = startEditing
+        self.isDetachedWindow = isDetachedWindow
     }
 
     init(newNoteIn folder: String?) {
         _model = State(initialValue: NoteEditorModel(path: nil, newNoteFolder: folder))
         self.autofocusOnOpen = true
+        self.isDetachedWindow = false
     }
 
     private var editedDate: Date {
@@ -292,6 +303,7 @@ struct NoteScreen: View {
                             app.setCollapsedHeadings(keys, for: path)
                         }
                     },
+                    autoSortCheckedTasks: app.listPreferences.autoSortCheckedTasks,
                     onEdit: { model.userEdited($0, app: app) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -338,7 +350,7 @@ struct NoteScreen: View {
             .presentationBackgroundInteraction(.enabled(upThrough: .height(240)))
             .presentationDragIndicator(.hidden)
             .presentationCornerRadius(32)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(app.appearance.colorScheme)
             .sheetPrivacyCover()
             .onDisappear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -362,7 +374,7 @@ struct NoteScreen: View {
             .presentationDetents([.height(310), .large])
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(32)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(app.appearance.colorScheme)
             .onDisappear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     bridge.restoreKeyboardIfNeeded?()
@@ -379,16 +391,45 @@ struct NoteScreen: View {
                     }
                 }
                 #if os(iOS)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.appearance.colorScheme)
                 #endif
                 .sheetPrivacyCover()
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showingNoteInfo) {
+            NoteInfoInspectorView(
+                title: model.shareTitle,
+                stats: NoteText.stats(of: model.prefix + model.body),
+                created: createdDate,
+                edited: editedDate,
+                path: model.path,
+                statusBadge: statusBadge
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .sheetPrivacyCover()
+        }
+        #endif
         .toolbar { toolbar }
         .brainSurface(.editor)
-        #if os(macOS)
         .focusedSceneValue(\.editorIsOpen, model.loaded && !model.missing)
         .focusedSceneValue(\.editorOpenLink, { bridge.presentLinkEditor() })
+        .focusedSceneValue(\.editorPrint, {
+            NotePDFExporter.printNote(markdown: model.prefix + model.body, title: model.shareTitle)
+        })
+        .focusedSceneValue(\.editorPresentFind, {
+            bridge.presentFindAndReplace?()
+        })
+        #if os(macOS)
+        .focusedSceneValue(\.editorExportPDF, {
+            NotePDFExporter.exportPDF(markdown: model.prefix + model.body, title: model.shareTitle)
+        })
+        .onChange(of: model.isDeleted) { _, deleted in
+            if isDetachedWindow && deleted {
+                dismissWindow()
+            }
+        }
         #endif
         .task {
             bridge.onOpenLinkDestination = { match in
@@ -396,6 +437,8 @@ struct NoteScreen: View {
             }
             bridge.onEditorFocused = {
                 app.activePane = .editor
+                app.registerActiveEditorBridge(bridge)
+                app.editorAppeared(model)
             }
             bridge.onUndoStateChanged = {
                 app.syncActiveEditorUndoState(from: bridge)
@@ -415,6 +458,8 @@ struct NoteScreen: View {
             }
             bridge.onEditorFocused = {
                 app.activePane = .editor
+                app.registerActiveEditorBridge(bridge)
+                app.editorAppeared(model)
             }
             bridge.onUndoStateChanged = {
                 app.syncActiveEditorUndoState(from: bridge)
@@ -491,24 +536,36 @@ struct NoteScreen: View {
 
     private var noteTimestampHeader: some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                showingCreatedTimestamp.toggle()
-            }
+            #if os(iOS)
+            bridge.restoreKeyboardAfterSheet = false
+            bridge.showFormatPopover = false
+            bridge.dismissKeyboard?()
+            #endif
+            showingNoteInfo = true
         } label: {
-            Text(
-                showingCreatedTimestamp
-                    ? AppleNotesDateFormat.editorHeaderString(for: createdDate, isCreated: true)
-                    : AppleNotesDateFormat.editorHeaderString(for: editedDate)
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
-            .contentShape(Rectangle())
+            Text(AppleNotesDateFormat.editorHeaderString(for: editedDate))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Note Info"))
         .accessibilityIdentifier("note.timestamp")
+        #if os(macOS)
+        .popover(isPresented: $showingNoteInfo, arrowEdge: .bottom) {
+            NoteInfoInspectorView(
+                title: model.shareTitle,
+                stats: NoteText.stats(of: model.prefix + model.body),
+                created: createdDate,
+                edited: editedDate,
+                path: model.path,
+                statusBadge: statusBadge
+            )
+        }
+        #endif
     }
 
     private var statusBadge: StatusBadge {
@@ -618,11 +675,67 @@ struct NoteScreen: View {
                     }
 
                     Button {
-                        bridge.presentFind?()
+                        bridge.presentFindAndReplace?()
                     } label: {
-                        Label("Find in Note", systemImage: "magnifyingglass")
+                        Label("Find & Replace", systemImage: "magnifyingglass")
                     }
                     .accessibilityIdentifier("note.find")
+
+                    Button {
+                        #if os(iOS)
+                        bridge.restoreKeyboardAfterSheet = false
+                        bridge.showFormatPopover = false
+                        bridge.dismissKeyboard?()
+                        #endif
+                        showingNoteInfo = true
+                    } label: {
+                        Label("Note Info", systemImage: "info.circle")
+                    }
+                    .accessibilityIdentifier("note.info")
+
+                    let taskCounts = MarkdownEdits.checklistCounts(in: model.body)
+                    if taskCounts.total > 0 {
+                        Menu {
+                            Button {
+                                bridge.moveCheckedTasksToBottom?()
+                            } label: {
+                                Label("Move Checked to Bottom", systemImage: "arrow.down.to.line")
+                            }
+                            .disabled(taskCounts.checked == 0)
+                            .accessibilityIdentifier("note.checklist.moveChecked")
+
+                            Button {
+                                bridge.uncheckAllTasks?()
+                            } label: {
+                                Label("Uncheck All", systemImage: "checklist.unchecked")
+                            }
+                            .disabled(taskCounts.checked == 0)
+                            .accessibilityIdentifier("note.checklist.uncheckAll")
+
+                            Button(role: .destructive) {
+                                bridge.deleteCheckedTasks?()
+                            } label: {
+                                Label("Delete Checked", systemImage: "trash")
+                            }
+                            .disabled(taskCounts.checked == 0)
+                            .accessibilityIdentifier("note.checklist.deleteChecked")
+
+                            Divider()
+
+                            Toggle(
+                                isOn: Binding(
+                                    get: { app.listPreferences.autoSortCheckedTasks },
+                                    set: { newValue in app.updateListPreferences { $0.autoSortCheckedTasks = newValue } }
+                                )
+                            ) {
+                                Text("Auto-Sort Checked Items")
+                            }
+                            .accessibilityIdentifier("note.checklist.autoSort")
+                        } label: {
+                            Label("Checklist", systemImage: "checklist")
+                        }
+                        .accessibilityIdentifier("note.checklist.menu")
+                    }
 
                     Button {
                         bridge.restoreKeyboardAfterSheet = false
@@ -728,6 +841,17 @@ struct NoteScreen: View {
                         .accessibilityIdentifier("note.copyLink")
                     }
 
+                    #if os(macOS)
+                    if !isDetachedWindow, let path = model.path {
+                        Button {
+                            openWindow(id: "note-window", value: NoteWindowPayload(path: path))
+                        } label: {
+                            Label("Open in New Window", systemImage: "macwindow.badge.plus")
+                        }
+                        .accessibilityIdentifier("note.openInNewWindow")
+                    }
+                    #endif
+
                     if !NoteEditorModel.hasNoMeaningfulContent(model.body) || model.path != nil {
                         ShareLink(
                             item: MarkdownNoteDocument(filename: PathPolicy.fileName(fromFirstLine: model.shareTitle), content: model.prefix + model.body),
@@ -735,6 +859,35 @@ struct NoteScreen: View {
                         ) {
                             Label("Export Markdown (.md)…", systemImage: "doc.plaintext")
                         }
+
+                        #if os(macOS)
+                        Button {
+                            NotePDFExporter.exportPDF(markdown: model.prefix + model.body, title: model.shareTitle)
+                        } label: {
+                            Label("Export PDF…", systemImage: "doc.richtext")
+                        }
+                        .accessibilityIdentifier("note.exportPDF")
+                        #else
+                        ShareLink(
+                            item: PDFNoteDocument(title: model.shareTitle, content: model.prefix + model.body),
+                            preview: SharePreview(model.shareTitle + ".pdf", icon: Image("BrainMark"))
+                        ) {
+                            Label("Export PDF…", systemImage: "doc.richtext")
+                        }
+                        .accessibilityIdentifier("note.exportPDF")
+                        #endif
+
+                        Button {
+                            #if os(iOS)
+                            bridge.restoreKeyboardAfterSheet = false
+                            bridge.showFormatPopover = false
+                            bridge.dismissKeyboard?()
+                            #endif
+                            NotePDFExporter.printNote(markdown: model.prefix + model.body, title: model.shareTitle)
+                        } label: {
+                            Label("Print…", systemImage: "printer")
+                        }
+                        .accessibilityIdentifier("note.print")
                     }
 
                     if let path = model.path {
@@ -1157,5 +1310,142 @@ struct BacklinksFooterView: View {
         if startOffset > 0 { slice = "…" + slice }
         if end < line.endIndex { slice += "…" }
         return slice
+    }
+}
+
+/// Compact Apple Notes–style Note Info inspector showing word/character/reading-time metrics, dates, repo path, and sync status.
+struct NoteInfoInspectorView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let title: String
+    let stats: NoteStats
+    let created: Date
+    let edited: Date
+    let path: String?
+    let statusBadge: StatusBadge
+
+    private var readingTimeText: String {
+        if stats.words == 0 {
+            return String(localized: "0 min")
+        }
+        if stats.words < 200 {
+            return String(localized: "< 1 min")
+        }
+        return String(localized: "\(stats.readingTimeMinutes) min")
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(2)
+
+            metricsGrid
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                infoRow(label: String(localized: "Edited"), value: edited.formatted(date: .abbreviated, time: .shortened))
+                infoRow(label: String(localized: "Created"), value: created.formatted(date: .abbreviated, time: .shortened))
+                if stats.checklistTotal > 0 {
+                    infoRow(
+                        label: String(localized: "Checklist"),
+                        value: String(localized: "\(stats.checklistChecked) of \(stats.checklistTotal) completed")
+                    )
+                }
+                infoRow(
+                    label: String(localized: "Path"),
+                    value: path ?? String(localized: "Unsaved draft"),
+                    monospaced: path != nil
+                )
+                infoRow(label: String(localized: "Sync Status"), value: statusBadge.title)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+        .accessibilityIdentifier("note.info.view")
+        #else
+        NavigationStack {
+            List {
+                Section {
+                    metricsGrid
+                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                }
+                Section {
+                    LabeledContent(String(localized: "Edited"), value: edited.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent(String(localized: "Created"), value: created.formatted(date: .abbreviated, time: .shortened))
+                    if stats.checklistTotal > 0 {
+                        LabeledContent(
+                            String(localized: "Checklist"),
+                            value: String(localized: "\(stats.checklistChecked) of \(stats.checklistTotal) completed")
+                        )
+                    }
+                    LabeledContent(String(localized: "Path")) {
+                        Text(path ?? String(localized: "Unsaved draft"))
+                            .font(path != nil ? .footnote.monospaced() : .subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    }
+                    LabeledContent(String(localized: "Sync Status"), value: statusBadge.title)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .brainBlackList()
+            .navigationTitle("Note Info")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("note.info.done")
+                }
+            }
+        }
+        .accessibilityIdentifier("note.info.view")
+        #endif
+    }
+
+    private var metricsGrid: some View {
+        HStack(spacing: 10) {
+            metricTile(value: stats.words.formatted(), label: String(localized: "Words"))
+            metricTile(value: stats.characters.formatted(), label: String(localized: "Characters"))
+            metricTile(value: readingTimeText, label: String(localized: "Read Time"))
+        }
+    }
+
+    private func metricTile(value: String, label: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+    }
+
+    private func infoRow(label: String, value: String, monospaced: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(monospaced ? .caption.monospaced() : .caption)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
     }
 }

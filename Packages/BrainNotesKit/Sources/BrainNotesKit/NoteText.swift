@@ -546,6 +546,65 @@ public struct MarkdownBlock: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Summary metrics shown in the Note Info inspector (computed strictly from the note body, excluding YAML frontmatter).
+public struct NoteStats: Sendable, Equatable {
+    public let words: Int
+    public let characters: Int
+    public let charactersWithoutSpaces: Int
+    public let lines: Int
+    public let readingTimeMinutes: Int
+    public let checklistTotal: Int
+    public let checklistChecked: Int
+
+    public init(
+        words: Int,
+        characters: Int,
+        charactersWithoutSpaces: Int,
+        lines: Int,
+        readingTimeMinutes: Int,
+        checklistTotal: Int,
+        checklistChecked: Int
+    ) {
+        self.words = words
+        self.characters = characters
+        self.charactersWithoutSpaces = charactersWithoutSpaces
+        self.lines = lines
+        self.readingTimeMinutes = readingTimeMinutes
+        self.checklistTotal = checklistTotal
+        self.checklistChecked = checklistChecked
+    }
+}
+
+extension NoteText {
+    /// Computes clean word, character, line, reading-time, and checklist metrics from a note's Markdown text
+    /// (frontmatter excluded; English, Hebrew, and mixed prose supported accurately via `.byWords`).
+    public static func stats(of fullText: String) -> NoteStats {
+        let (_, body) = split(fullText)
+        let plain = cleanShareText(fullText)
+        var words = 0
+        plain.enumerateSubstrings(in: plain.startIndex..<plain.endIndex, options: [.byWords, .substringNotRequired]) { _, _, _, _ in
+            words += 1
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chars = plain.count
+        let charsNoSpaces = plain.unicodeScalars.reduce(into: 0) { count, scalar in
+            if !scalar.properties.isWhitespace { count += 1 }
+        }
+        let lineCount = trimmed.isEmpty ? 0 : lines(body).count
+        let readingMinutes = words == 0 ? 0 : max(1, Int(ceil(Double(words) / 200.0)))
+        let tasks = MarkdownEdits.checklistCounts(in: body)
+        return NoteStats(
+            words: words,
+            characters: chars,
+            charactersWithoutSpaces: charsNoSpaces,
+            lines: lineCount,
+            readingTimeMinutes: readingMinutes,
+            checklistTotal: tasks.total,
+            checklistChecked: tasks.checked
+        )
+    }
+}
+
 /// Folder tree for the home screen, built from the visible paths.
 public struct FolderNode: Sendable, Identifiable, Equatable {
     public var id: String { path }

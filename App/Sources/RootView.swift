@@ -8,6 +8,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
     @Environment(\.layoutDirection) private var layoutDirection
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @AppStorage(AppModel.onboardedKey) private var onboarded = false
 
     /// First-run is over when either the view's defaults or the model recorded it.
@@ -75,7 +78,7 @@ struct RootView: View {
                 #if os(iOS)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.appearance.colorScheme)
                 #endif
                 .sheetPrivacyCover()
         }
@@ -93,6 +96,14 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: app.deepLinkNotice)
+        #if os(iOS)
+        .onAppear {
+            router.setUsesStack(horizontalSizeClass != .regular || app.options.phoneLayout)
+        }
+        .onChange(of: horizontalSizeClass) { _, sizeClass in
+            router.setUsesStack(sizeClass != .regular || app.options.phoneLayout)
+        }
+        #endif
     }
 }
 
@@ -233,9 +244,7 @@ private struct SplitRoot: View {
         NavigationSplitView {
             FoldersView()
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
-                #if os(macOS)
                 .brainSurface(.sidebar)
-                #endif
         } content: {
             Group {
                 if !trimmedMacSearch.isEmpty {
@@ -250,9 +259,7 @@ private struct SplitRoot: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
-            #if os(macOS)
             .brainSurface(.list)
-            #endif
         } detail: {
             Group {
                 if app.selectedNotePaths.count > 1 {
@@ -277,9 +284,7 @@ private struct SplitRoot: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .searchable(text: $app.macSearchQuery, prompt: "Search")
-            #if os(macOS)
             .brainSurface(.editor)
-            #endif
         }
         .onChange(of: router.content) { _, _ in
             if router.detail == nil {
@@ -385,6 +390,10 @@ struct RouteScreen: View {
             NoteListView(folder: path, title: path.split(separator: "/").last.map(String.init) ?? path)
         case .inbox:
             NoteListView(folder: PathPolicy.inboxFolder, title: String(localized: "Inbox"))
+        case .trash:
+            RecentlyDeletedListView()
+        case let .trashedNote(path):
+            TrashedNoteDetailView(path: path)
         case let .note(path):
             NoteScreen(path: path)
         case let .compose(folder, _):

@@ -76,7 +76,7 @@ private struct NoteContextSheetsModifier: ViewModifier {
                         _ = await app.moveNote(path: path, toFolder: newFolder)
                     }
                     #if os(iOS)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(app.appearance.colorScheme)
                     #endif
                     .sheetPrivacyCover()
                 }
@@ -226,7 +226,7 @@ struct NoteListView: View {
         .navigationTitle(navigationHeaderTitle)
         .navigationSubtitle(loaded && !isSelectingNotes ? noteCountSubtitle : "")
         #if os(iOS)
-        .searchable(text: $query, prompt: "Search")
+        .modifier(PhoneListSearchableModifier(enabled: router.usesStack, query: $query))
         #endif
         .toolbar { toolbarContent }
         .newFolderPrompt(isPresented: $namingFolder, parent: isAllNotes || PathPolicy.isInbox(folder) ? "" : folder)
@@ -240,7 +240,7 @@ struct NoteListView: View {
                     isSelectingNotes = false
                 }
                 #if os(iOS)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.appearance.colorScheme)
                 #endif
                 .sheetPrivacyCover()
             }
@@ -249,6 +249,15 @@ struct NoteListView: View {
         .environment(\.bnRequestShareNote, { payload in sharingPayload = payload })
         .environment(\.bnOrderedNotePaths, orderedVisiblePaths)
         .task(id: app.revision) { await load() }
+        .dropDestination(for: URL.self) { urls, _ in
+            let fileURLs = urls.filter(\.isFileURL)
+            guard !fileURLs.isEmpty else { return false }
+            let dest = isAllNotes ? PathPolicy.inboxFolder : folder
+            Task {
+                _ = await app.importExternalFiles(urls: fileURLs, intoFolder: dest)
+            }
+            return true
+        }
         #if os(macOS)
         .onAppear { installMacKeyMonitor() }
         .onDisappear { removeMacKeyMonitor() }
@@ -319,6 +328,17 @@ struct NoteListView: View {
             }
         } else {
             ToolbarItemGroup(placement: .trailingAction) {
+                if !router.usesStack {
+                    Button {
+                        app.clearNoteSelection()
+                        app.activePane = .editor
+                        router.open(.compose(folder: composeFolder, id: UUID()))
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .accessibilityIdentifier("compose.button.list")
+                }
+
                 if !isAllNotes {
                     Button {
                         namingFolder = true
@@ -330,15 +350,17 @@ struct NoteListView: View {
 
                 folderMoreMenu
             }
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    router.open(.compose(folder: composeFolder, id: UUID()))
-                } label: {
-                    Label("New note", systemImage: "square.and.pencil")
+            if router.usesStack {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button {
+                        router.open(.compose(folder: composeFolder, id: UUID()))
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .accessibilityIdentifier("compose.button.list")
                 }
-                .accessibilityIdentifier("compose.button.list")
             }
         }
         #endif
@@ -779,6 +801,21 @@ private extension View {
     }
 }
 
+#if os(iOS)
+private struct PhoneListSearchableModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, prompt: "Search")
+        } else {
+            content
+        }
+    }
+}
+#endif
+
 private struct PhoneSelectableNoteRow: View {
     let note: IndexedNote
     let status: NoteSyncStatus
@@ -808,6 +845,9 @@ private struct PhoneSelectableNoteRow: View {
 struct NoteLinkRow: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(\.bnOrderedNotePaths) private var orderedPaths
     @Environment(\.bnRequestMoveNote) private var requestMoveNote
     @Environment(\.bnRequestShareNote) private var requestShareNote
@@ -844,6 +884,7 @@ struct NoteLinkRow: View {
                     rowWithContextMenu
                 }
                 .accessibilityIdentifier("note.\(note.path)")
+                .draggable(BrainDragPayload.notes([note.path]))
                 .swipeActions(edge: .leading, allowsFullSwipe: true) { swipePinButton.tint(.orange) }
                 .swipeActions(edge: .trailing) { swipeDeleteButton }
             } else {
@@ -856,6 +897,9 @@ struct NoteLinkRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
+                .hoverEffect(.highlight)
+                #endif
                 .accessibilityIdentifier("note.\(note.path)")
                 .accessibilityAddTraits(isSelectedOnMac ? .isSelected : [])
                 .modifier(MacSelectionPillModifier(
@@ -870,6 +914,7 @@ struct NoteLinkRow: View {
                 } preview: {
                     NotePeekPreview(note: note)
                 }
+                .draggable(BrainDragPayload.notes(contextTargetPaths))
             }
         }
     }
@@ -893,6 +938,11 @@ struct NoteLinkRow: View {
         }
         if flags.contains(.command) {
             app.toggleNoteSelection(note.path, orderedPaths: orderedPaths, router: router)
+            return
+        }
+        if NSApp.currentEvent?.clickCount == 2 {
+            app.selectSingleNote(note.path, router: router)
+            openWindow(id: "note-window", value: NoteWindowPayload(path: note.path))
             return
         }
         #endif
@@ -962,6 +1012,14 @@ struct NoteLinkRow: View {
         }
 
         Divider()
+
+        if !batch {
+            Button {
+                openWindow(id: "note-window", value: NoteWindowPayload(path: note.path))
+            } label: {
+                Label("Open in New Window", systemImage: "macwindow.badge.plus")
+            }
+        }
 
         Button {
             let folder = SearchIndex.folder(of: note.path)

@@ -39,9 +39,27 @@ public enum PathPolicy {
     }
 
     public static let inboxFolder = "_inbox"
+    public static let trashFolder = "_trash"
 
     /// `folder` is the inbox in any spelling (`_inbox`, `_Inbox`, `_INBOX`).
     public static func isInbox(_ folder: String) -> Bool { sameBytes(foldKey(folder), foldKey(inboxFolder)) }
+
+    /// `folder` is the trash folder in any spelling (`_trash`, `_Trash`, `_TRASH`).
+    public static func isTrash(_ folder: String) -> Bool { sameBytes(foldKey(folder), foldKey(trashFolder)) }
+
+    /// `path` is inside `_trash/` (any case spelling). Root files are not.
+    public static func isInTrash(_ path: String) -> Bool {
+        guard let slash = path.utf8.firstIndex(of: UInt8(ascii: "/")) else { return false }
+        return isTrash(String(path[..<slash]))
+    }
+
+    /// Strips the leading `_trash/` segment from a trashed path, returning the original relative repo path.
+    public static func originalPathFromTrash(_ trashPath: String) -> String? {
+        guard isInTrash(trashPath),
+              let slash = trashPath.firstIndex(of: "/") else { return nil }
+        let rest = String(trashPath[trashPath.index(after: slash)...])
+        return rest.isEmpty ? nil : rest
+    }
 
     /// True when two paths or folder names represent the same location under case and NFC/NFD folding.
     public static func sameLocation(_ a: String, _ b: String) -> Bool {

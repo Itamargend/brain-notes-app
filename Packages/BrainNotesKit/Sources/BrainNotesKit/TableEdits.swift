@@ -16,6 +16,107 @@ public enum TableEdits {
         }
     }
 
+    /// Visual coordinates of a UTF-16 range inside a GFM pipe table (row 0 is the header, body rows start at 1).
+    public struct TableCellMatch: Sendable, Equatable {
+        public var table: Int
+        public var row: Int
+        public var column: Int
+
+        public init(table: Int, row: Int, column: Int) {
+            self.table = table
+            self.row = row
+            self.column = column
+        }
+    }
+
+    /// Maps a UTF-16 range inside a note's Markdown text to the visual `(table, row, column)` cell that holds it.
+    /// Returns `nil` when `range` lies outside all tables, touches the `|---|` delimiter row, or crosses a pipe separator.
+    public static func cell(containing range: NSRange, in text: String, spans: [Span]) -> TableCellMatch? {
+        guard range.location != NSNotFound, range.location >= 0, range.length > 0 else { return nil }
+        let end = NSMaxRange(range)
+        let ns = text as NSString
+        guard end <= ns.length else { return nil }
+        guard let tableIndex = spans.firstIndex(where: {
+            $0.range.location <= range.location && end <= NSMaxRange($0.range)
+        }) else { return nil }
+
+        let span = spans[tableIndex]
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        ns.getParagraphStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: range.location, length: 0))
+        guard end <= contentsEnd else { return nil }
+
+        var rowLineIndex = 0
+        var scan = span.range.location
+        while scan < lineStart && scan < NSMaxRange(span.range) {
+            var nextEnd = 0
+            ns.getParagraphStart(nil, end: &nextEnd, contentsEnd: nil, for: NSRange(location: scan, length: 0))
+            if nextEnd <= scan { break }
+            scan = nextEnd
+            rowLineIndex += 1
+        }
+        guard rowLineIndex != 1 else { return nil }
+        let visualRow = rowLineIndex == 0 ? 0 : rowLineIndex - 1
+        guard visualRow >= 0, visualRow < span.table.gridRowCount else { return nil }
+
+        let lineLength = contentsEnd - lineStart
+        var pipes: [Int] = []
+        var escaped = false
+        for offset in 0..<lineLength {
+            let u = ns.character(at: lineStart + offset)
+            if escaped {
+                escaped = false
+                continue
+            }
+            if u == 0x5C {
+                escaped = true
+            } else if u == 0x7C {
+                pipes.append(offset)
+            }
+        }
+        var firstNonSpace = 0
+        while firstNonSpace < lineLength {
+            let u = ns.character(at: lineStart + firstNonSpace)
+            if u == 0x20 || u == 0x09 { firstNonSpace += 1 } else { break }
+        }
+        var lastNonSpace = lineLength - 1
+        while lastNonSpace >= 0 {
+            let u = ns.character(at: lineStart + lastNonSpace)
+            if u == 0x20 || u == 0x09 { lastNonSpace -= 1 } else { break }
+        }
+        let hasLeadingPipe = pipes.first == firstNonSpace
+        let hasTrailingPipe = pipes.last == lastNonSpace && (pipes.count > 1 || !hasLeadingPipe)
+
+        var innerPipes = pipes
+        if hasLeadingPipe, !innerPipes.isEmpty { innerPipes.removeFirst() }
+        if hasTrailingPipe, !innerPipes.isEmpty { innerPipes.removeLast() }
+
+        let contentStart = hasLeadingPipe ? (pipes.first! + 1) : 0
+        let contentEnd = hasTrailingPipe ? pipes.last! : lineLength
+        var boundaries: [(Int, Int)] = []
+        var segStart = contentStart
+        for p in innerPipes {
+            boundaries.append((segStart, p))
+            segStart = p + 1
+        }
+        boundaries.append((segStart, contentEnd))
+
+        let relStart = range.location - lineStart
+        let relEnd = end - lineStart
+        guard let col = boundaries.firstIndex(where: { relStart >= $0.0 && relEnd <= $0.1 }),
+              col < span.table.gridColumnCount else {
+            return nil
+        }
+        return TableCellMatch(table: tableIndex, row: visualRow, column: col)
+    }
+
+    /// True when replacing `range` with `replacement` stays strictly inside one table cell without introducing pipes or line breaks.
+    public static func isPipeSafeCellReplacement(_ replacement: String, replacing range: NSRange, in ns: NSString, spans: [Span]) -> Bool {
+        guard !replacement.contains("|"),
+              !replacement.contains("\n"),
+              !replacement.contains("\r") else { return false }
+        return cell(containing: range, in: ns as String, spans: spans) != nil
+    }
+
     /// Whether a note can hold a table at all, without reading it: every delimiter row has a pipe, or a colon next to a
     /// dash. A note with neither pays for nothing else here.
     public static func mayHoldTable(_ ns: NSString) -> Bool {
@@ -137,8 +238,11 @@ public enum TableEdits {
     /// What a replacement in the note's text has to be so that no table changes because of it. Text can't go into a table
     /// from outside it: a line right under a table's last row would be another row of it on GitHub, so it gets a blank
     /// line, and a line can't be joined onto a header row.
-    public static func typing(_ replacement: String, replacing range: NSRange, in ns: NSString, spans: [Span]) -> TypingVerdict {
-        guarded(replacement, replacing: range, in: ns, spans: spans).verdict
+    public static func typing(_ replacement: String, replacing range: NSRange, in ns: NSString, spans: [Span], allowInCellReplace: Bool = false) -> TypingVerdict {
+        if allowInCellReplace, isPipeSafeCellReplacement(replacement, replacing: range, in: ns, spans: spans) {
+            return .allow
+        }
+        return guarded(replacement, replacing: range, in: ns, spans: spans).verdict
     }
 
     /// An edit from a menu or the bar, made safe in the same way, with its own selection moved along. Nil if it can't be.

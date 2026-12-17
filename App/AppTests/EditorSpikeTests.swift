@@ -92,14 +92,15 @@ final class EditorSpikeTests: XCTestCase {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         let bar = try String(contentsOf: sources.appendingPathComponent("EditorToolbar.swift"), encoding: .utf8)
         for needle in ["UIGlassEffect(style: .clear)", "effect.tintColor = Self.glassTint", "UIColor(white: 1, alpha: 0.08)",
-                       "toolInk = UIColor.white", "withTintColor(Self.toolInk, renderingMode: .alwaysOriginal)",
-                       "overrideUserInterfaceStyle = .dark", "capsule.backgroundColor = .secondarySystemBackground",
+                       "toolInk = UIColor.label", "withTintColor(Self.toolInk, renderingMode: .alwaysOriginal)",
+                       "capsule.backgroundColor = .secondarySystemBackground",
                        "scroller.backgroundColor = .clear", "scroller.isOpaque = false", "UIGlassContainerEffect()", "isInteractive = true",
                        "capsule.cornerConfiguration = .capsule()", "capsule.backgroundColor = nil",
                        "useMaterial(reduceTransparency: UIAccessibility.isReduceTransparencyEnabled)", "        followReduceTransparency()\n",
                        "#selector(followReduceTransparency), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification", "backgroundColor = .clear"] {
             XCTAssertTrue(bar.contains(needle), needle)
         }
+        XCTAssertFalse(bar.contains("overrideUserInterfaceStyle = .dark"), "keyboard pill adapts to both Light and Dark modes")
         XCTAssertFalse(bar.contains("doneCapsule"), "single full-width Apple Notes tool pill; Donecheckmark lives in the top bar")
         XCTAssertTrue(bar.contains("func updateContext(hasSelection: Bool"), "context-scrolls between Aa and B..Link on selection")
         XCTAssertFalse(bar.contains("UIGlassEffect(style: .regular)"), "regular glass is a heavy frost: the note barely shows through")
@@ -125,8 +126,8 @@ final class EditorSpikeTests: XCTestCase {
         let chrome = try String(contentsOf: sources.appendingPathComponent("BrainChrome.swift"), encoding: .utf8)
         XCTAssertFalse(chrome.contains("UIScrollView.appearance().backgroundColor = black"), "the global proxy is the plate in the glass")
         XCTAssertFalse(chrome.contains("UIScrollView.appearance(whenContainedInInstancesOf:"), "the containment opt-out did not work; nothing to opt out of now")
-        XCTAssertTrue(chrome.contains("UITableView.appearance().backgroundColor = black"), "lists stay true black")
-        XCTAssertTrue(chrome.contains("UICollectionView.appearance().backgroundColor = black"), "lists stay true black")
+        XCTAssertTrue(chrome.contains("UITableView.appearance().backgroundColor = iosGroupedCanvasUI"), "lists stay adaptive OLED black / light grouped")
+        XCTAssertTrue(chrome.contains("UICollectionView.appearance().backgroundColor = iosGroupedCanvasUI"), "lists stay adaptive OLED black / light grouped")
         XCTAssertFalse(chrome.contains("UISearchTextField.appearance("), "no fill of our own on the field: the capsule is the system's glass")
         XCTAssertFalse(chrome.contains("UISearchBar.appearance("), "nor on the bar around it")
         let home = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
@@ -286,10 +287,11 @@ final class EditorSpikeTests: XCTestCase {
     func testMacSurfacesFollowNotesAndThePhoneStaysTrueBlack() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         let chrome = try String(contentsOf: sources.appendingPathComponent("BrainChrome.swift"), encoding: .utf8)
-        XCTAssertTrue(chrome.contains("static let canvas = Color.black"), "iPhone canvas")
-        XCTAssertTrue(chrome.contains("UITableView.appearance().backgroundColor = black"))
-        XCTAssertTrue(chrome.contains("UICollectionView.appearance().backgroundColor = black"))
-        XCTAssertFalse(chrome.contains("UIScrollView.appearance().backgroundColor = black"), "the search field's glass stays clear")
+        XCTAssertTrue(chrome.contains("traits.userInterfaceStyle == .dark ? .black : .systemBackground"), "iPhone/iPad editor canvas: OLED black in Dark Mode, white paper in Light Mode")
+        XCTAssertTrue(chrome.contains("traits.userInterfaceStyle == .dark ? .black : .systemGroupedBackground"), "iPhone/iPad grouped canvas: OLED black in Dark Mode, grouped grey in Light Mode")
+        XCTAssertTrue(chrome.contains("UITableView.appearance().backgroundColor = iosGroupedCanvasUI"))
+        XCTAssertTrue(chrome.contains("UICollectionView.appearance().backgroundColor = iosGroupedCanvasUI"))
+        XCTAssertFalse(chrome.contains("UIScrollView.appearance().backgroundColor ="), "the search field's glass stays clear")
         XCTAssertFalse(chrome.contains("UIScrollView.appearance(whenContainedInInstancesOf:"))
         XCTAssertTrue(chrome.contains("case .sidebar: return rgb(dark ? 40 : 236, dark ? 40 : 236, dark ? 39 : 236)"))
         XCTAssertTrue(chrome.contains("case .list: return rgb(dark ? 31 : 246, dark ? 31 : 246, dark ? 31 : 247)"))
@@ -301,11 +303,11 @@ final class EditorSpikeTests: XCTestCase {
         let lists = try String(contentsOf: sources.appendingPathComponent("NoteListView.swift"), encoding: .utf8)
         XCTAssertTrue(lists.contains("return listStyle(.inset).brainBlackList()"), "the note list is its own surface")
         let editor = try String(contentsOf: sources.appendingPathComponent("MarkdownViews.swift"), encoding: .utf8)
-        XCTAssertTrue(editor.contains("view.backgroundColor = .black"), "the iPhone editor stays black")
+        XCTAssertTrue(editor.contains("view.backgroundColor = BrainChrome.iosEditorCanvasUI"), "the iPhone/iPad editor uses adaptive OLED black / white paper")
         XCTAssertTrue(editor.contains("MacNotesPalette.paintEditor(in: scroll)"))
         let bar = try String(contentsOf: sources.appendingPathComponent("EditorToolbar.swift"), encoding: .utf8)
         XCTAssertTrue(bar.contains("UIGlassEffect(style: .clear)"), "the iPhone keyboard pill stays glass")
-        XCTAssertTrue(bar.contains("overrideUserInterfaceStyle = .dark"))
+        XCTAssertTrue(bar.contains("toolInk = UIColor.label"), "the iPhone keyboard pill tools adapt to Light and Dark modes")
 
         let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
         let light = try XCTUnwrap(NSAppearance(named: .aqua))
