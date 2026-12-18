@@ -65,6 +65,9 @@ public final class SearchIndex: @unchecked Sendable {
             if let path { for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
             let q = try path.map { try DatabaseQueue(path: $0, configuration: config) } ?? DatabaseQueue(configuration: config)
             try migrate(q)
+            try q.write { db in
+                try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES('stamp', '')")
+            }
             return (q, true)
         }
     }
@@ -95,6 +98,7 @@ public final class SearchIndex: @unchecked Sendable {
                 try db.execute(sql: "DELETE FROM notes")
                 try db.execute(sql: "DELETE FROM fts")
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'stamp'")
+                try db.execute(sql: "DELETE FROM meta WHERE key = 'skipped_count'")
                 try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)", arguments: [Self.schemaVersion])
             }
         }
@@ -160,6 +164,7 @@ public final class SearchIndex: @unchecked Sendable {
             try db.execute(sql: "DELETE FROM notes")
             try db.execute(sql: "DELETE FROM fts")
             try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES('stamp', '')")
+            try db.execute(sql: "DELETE FROM meta WHERE key = 'skipped_count'")
         }
     }
 
@@ -187,6 +192,27 @@ public final class SearchIndex: @unchecked Sendable {
             } else {
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'stamp'")
             }
+        }
+    }
+
+    public func skippedCount() -> Int {
+        guard let raw = try? queue.read({ db in
+            try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'skipped_count'")
+        }) else { return 0 }
+        return Int(raw) ?? 0
+    }
+
+    public func completeRebuild(stamp: String?, skippedCount: Int) throws {
+        try queue.write { db in
+            if let stamp {
+                try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES('stamp', ?)", arguments: [stamp])
+            } else {
+                try db.execute(sql: "DELETE FROM meta WHERE key = 'stamp'")
+            }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO meta(key, value) VALUES('skipped_count', ?)",
+                arguments: [String(max(0, skippedCount))]
+            )
         }
     }
 

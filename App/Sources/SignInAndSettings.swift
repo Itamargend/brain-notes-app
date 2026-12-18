@@ -1004,7 +1004,7 @@ struct SettingsView: View {
                     Text("Switching keeps GitHub’s copy; this device updates after you pick.")
                 }
             }
-            Section("Sync") {
+            Section {
                 Toggle("Pause sync", isOn: pauseBinding)
                     .accessibilityIdentifier("settings.pause")
                 LabeledContent("Last sync") {
@@ -1021,6 +1021,34 @@ struct SettingsView: View {
                     Task { await app.syncNow() }
                 }
                 .accessibilityIdentifier("settings.syncNow")
+                Button {
+                    Task { await app.rebuildSearchIndex() }
+                } label: {
+                    HStack {
+                        Text(app.isRebuildingIndex
+                             ? LocalizedStringKey("Rebuilding Search Index…")
+                             : LocalizedStringKey("Rebuild Search Index"))
+                        if app.isRebuildingIndex {
+                            Spacer()
+                            if let progress = app.indexRebuildProgress, progress.total > 0 {
+                                Text(verbatim: "\(progress.done.formatted()) / \(progress.total.formatted())")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(!app.canRebuildSearchIndex)
+                .accessibilityIdentifier("settings.rebuildIndex")
+                if let notice = app.indexRebuildNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(app.indexRebuildFailed ? Color.red : Color.secondary)
+                        .accessibilityIdentifier("settings.rebuildIndexStatus")
+                }
                 if isSignedOut {
                     Button("Sign in again") { app.showSignIn = true }
                         .accessibilityIdentifier("settings.signIn")
@@ -1031,6 +1059,10 @@ struct SettingsView: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("settings.reSignInError")
                 }
+            } header: {
+                Text("Sync")
+            } footer: {
+                Text("Rebuilding the search index refreshes note counts and search from files on this device.")
             }
             Section {
                 #if os(iOS)

@@ -2221,6 +2221,22 @@
         }
       }
     },
+    "Couldn’t rebuild search index": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t rebuild search index"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן לבנות את אינדקס החיפוש מחדש"
+          }
+        }
+      }
+    },
     "Create": {
       "localizations": {
         "en": {
@@ -5793,6 +5809,54 @@
         }
       }
     },
+    "Rebuild Search Index": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuild Search Index"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בניית אינדקס החיפוש מחדש"
+          }
+        }
+      }
+    },
+    "Rebuilding Search Index…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuilding Search Index…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בונה את אינדקס החיפוש מחדש…"
+          }
+        }
+      }
+    },
+    "Rebuilding the search index refreshes note counts and search from files on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuilding the search index refreshes note counts and search from files on this device."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בניית אינדקס החיפוש מחדש מרעננת את ספירת הפתקים והחיפוש מהקבצים שנמצאים על המכשיר."
+          }
+        }
+      }
+    },
     "Recent notes": {
       "localizations": {
         "en": {
@@ -6189,6 +6253,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "חיפוש"
+          }
+        }
+      }
+    },
+    "Search index rebuilt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search index rebuilt"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אינדקס החיפוש נבנה מחדש"
           }
         }
       }

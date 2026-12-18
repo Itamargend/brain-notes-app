@@ -301,6 +301,41 @@ public final class Journal: @unchecked Sendable {
         }) ?? []
     }
 
+    /// Paths with a local copy (`local = 1`) that are live (excluding pending deletes and move-origin shadow rows).
+    public func activeLocalPaths() -> [String] {
+        (try? queue.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT f.path FROM files f
+                    LEFT JOIN outbox o ON o.path = f.path
+                    WHERE f.local = 1
+                      AND (o.kind IS NULL OR o.kind != ?)
+                      AND f.path NOT IN (SELECT moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL)
+                    """,
+                arguments: [OpKind.delete.rawValue, OpKind.move.rawValue]
+            )
+        }) ?? []
+    }
+
+    /// Rows with a local copy (`local = 1`) that are live (excluding pending deletes and move-origin shadow rows).
+    public func activeLocalFiles() -> [FileRow] {
+        (try? queue.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT f.* FROM files f
+                    LEFT JOIN outbox o ON o.path = f.path
+                    WHERE f.local = 1
+                      AND (o.kind IS NULL OR o.kind != ?)
+                      AND f.path NOT IN (SELECT moved_from FROM outbox WHERE kind = ? AND moved_from IS NOT NULL)
+                    ORDER BY f.path
+                    """,
+                arguments: [OpKind.delete.rawValue, OpKind.move.rawValue]
+            ).map(Self.fileRow)
+        }) ?? []
+    }
+
     // MARK: outbox
 
     static func opRow(_ r: Row) -> OutboxOp? {

@@ -241,6 +241,7 @@ public final class NoteMover: Sendable {
     /// and blob sha, the base moves to the commit, and the landing record goes. If this throws, the record is still
     /// there and the engine's next run lands the commit with its own code.
     private func land(_ plan: MovePlan, texts: [String], added: [(path: String, text: String)], commit: String) throws {
+        let previousBase = store.journal.baseCommit
         let files = store.files
         let stamp = isoTime(store.now())
         var written: [String] = []
@@ -277,7 +278,7 @@ public final class NoteMover: Sendable {
         }
         for item in plan.items { try? store.index.remove(path: item.from) }
         store.reindex(written)
-        store.markIndexCurrent()
+        store.markIndexCurrent(previousBase: previousBase)
         moveEmptyFolders(plan.emptyFolders)
     }
 

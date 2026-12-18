@@ -618,6 +618,7 @@ public actor SyncEngine {
                 continue
             }
 
+            let previousBase = store.journal.baseCommit
             let modified = parseISOTime(first.opTime) ?? now()
             let stamp = isoTime(now())
             var touched: [String] = []
@@ -653,7 +654,7 @@ public actor SyncEngine {
             pushHoldUntil = nil
             pushHoldStep = 0
             store.reindex(touched)
-            store.markIndexCurrent()
+            store.markIndexCurrent(previousBase: previousBase)
             if !touched.isEmpty { continuation.yield(.notesChanged(touched)) }
             return true
         }
@@ -728,6 +729,7 @@ public actor SyncEngine {
         switch comparison.status {
         case "identical":
             try moveBase(to: head)
+            store.markIndexCurrent(previousBase: base)
             return head
         case "ahead":
             break
@@ -788,7 +790,7 @@ public actor SyncEngine {
             }
         }
         try moveBase(to: head)
-        store.markIndexCurrent()
+        store.markIndexCurrent(previousBase: base)
         return head
     }
 
@@ -1649,6 +1651,7 @@ public actor SyncEngine {
         publish(.applying)
         var touched: [String] = []
         var moved: [(String, String)] = []
+        let previousBase = store.journal.baseCommit
         let modified = parseISOTime(plan.date) ?? now()
         let stamp = isoTime(now())
         let newId = store.newId
@@ -1758,7 +1761,7 @@ public actor SyncEngine {
             pushHoldStep = 0
         }
         store.reindex(touched)
-        store.markIndexCurrent()
+        store.markIndexCurrent(previousBase: previousBase)
         if !touched.isEmpty { continuation.yield(.notesChanged(touched)) }
         for (from, to) in moved { continuation.yield(.noteMoved(from: from, to: to)) }
     }

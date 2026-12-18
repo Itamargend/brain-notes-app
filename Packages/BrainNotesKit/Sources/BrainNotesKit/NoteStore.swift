@@ -1037,17 +1037,21 @@ public final class NoteStore: @unchecked Sendable {
     /// Full rebuild from the files, in batches, so lists fill while it runs.
     public func rebuildIndex(progress: (@Sendable (Int, Int) -> Void)? = nil) throws {
         try Task.checkCancellation()
-        let rows = journal.allFiles().filter {
-            $0.local && PathPolicy.isVisible($0.path) && !FolderPlaceholder.isPlaceholder($0.path)
+        let startBase = journal.baseCommit
+        let rows = journal.activeLocalFiles().filter {
+            PathPolicy.isVisible($0.path) && !FolderPlaceholder.isPlaceholder($0.path)
         }
         try index.clear()
         var done = 0
+        var skipped = 0
         var batch: [(path: String, text: String, modified: Date?, created: Date?)] = []
         func flush() throws {
             try Task.checkCancellation()
-            try index.addWithCreationDates(batch)
-            done += batch.count
-            batch.removeAll(keepingCapacity: true)
+            if !batch.isEmpty {
+                try index.addWithCreationDates(batch)
+                done += batch.count
+                batch.removeAll(keepingCapacity: true)
+            }
             progress?(done, rows.count)
         }
         for row in rows {
@@ -1056,18 +1060,40 @@ public final class NoteStore: @unchecked Sendable {
             do {
                 if let text = try files.readText(row.path) {
                     batch.append((row.path, text, row.modified, files.creationDate(row.path) ?? row.modified))
+                } else {
+                    skipped += 1
                 }
             } catch FileStoreError.notText {
+                skipped += 1
                 continue
             }
             if batch.count >= 100 { try flush() }
         }
         try flush()
-        try index.setStamp(journal.baseCommit)
+        try index.completeRebuild(stamp: startBase, skippedCount: skipped)
     }
 
-    func markIndexCurrent() {
-        if let base = journal.baseCommit { try? index.setStamp(base) }
+    func visibleLocalNoteCount() -> Int {
+        journal.activeLocalPaths().reduce(into: 0) { count, path in
+            if PathPolicy.isVisible(path) && !FolderPlaceholder.isPlaceholder(path) {
+                count += 1
+            }
+        }
+    }
+
+    /// Advances the search index stamp after an incremental sync transition (`previousBase -> journal.baseCommit`).
+    /// Never stamps an incomplete rebuild (`""`), an unstamped/reset index (`nil` when `previousBase != nil`),
+    /// a stale index whose stamp lagged behind `previousBase`, or an index whose row count disagrees with `journal`.
+    func markIndexCurrent(previousBase: String?) {
+        guard let currentBase = journal.baseCommit, !currentBase.isEmpty else { return }
+        let existingStamp = index.stamp()
+        if let previousBase, !previousBase.isEmpty {
+            guard existingStamp == previousBase else { return }
+        } else {
+            guard existingStamp == nil else { return }
+        }
+        guard (index.count() + index.skippedCount()) == visibleLocalNoteCount() else { return }
+        try? index.setStamp(currentBase)
     }
 
     /// Dates for the note list: only dates change, so no text is read.
@@ -1184,11 +1210,16 @@ public final class NoteStore: @unchecked Sendable {
         }
     }
 
-    /// Repairs the index when it was reset or fell behind the journal. Off the main thread.
-    public func repairIndexIfNeeded() throws {
-        if index.wasReset || index.stamp() != journal.baseCommit {
-            try rebuildIndex()
-        }
+    /// Repairs the index when it was reset, fell behind the journal, or is missing/extra rows compared to
+    /// `journal.sqlite`. Returns `true` when a rebuild ran and `false` when the index was already consistent.
+    /// Off the main thread.
+    @discardableResult
+    public func repairIndexIfNeeded() throws -> Bool {
+        let needsRebuild = index.stamp() != journal.baseCommit
+            || (index.count() + index.skippedCount()) != visibleLocalNoteCount()
+        guard needsRebuild else { return false }
+        try rebuildIndex()
+        return true
     }
 
     // MARK: wipe

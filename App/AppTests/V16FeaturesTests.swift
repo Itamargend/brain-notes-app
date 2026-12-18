@@ -201,4 +201,28 @@ final class V16FeaturesTests: XCTestCase {
         }
         XCTAssertFalse(invalidated.withLock { $0 }, "Reading app.isPinned during SwiftUI body evaluation must never mutate @Observable properties")
     }
+
+    // MARK: 7. Manual Rebuild Search Index Action Recovers Truncated Index
+
+    func testRebuildSearchIndexRecoversMissingIndexedNotes() async throws {
+        let (app, _) = try await makeDemoApp(usesStack: false)
+        let session = try XCTUnwrap(app.session)
+        let originalCount = app.noteCount
+        XCTAssertGreaterThan(originalCount, 1)
+
+        // Simulate a truncated index.sqlite where a note row disappeared while still present on disk + journal.
+        let allPaths = await session.store.index.allPaths()
+        let droppedPath = try XCTUnwrap(allPaths.first)
+        try session.store.index.remove(path: droppedPath)
+        await app.reloadLists()
+        XCTAssertEqual(app.noteCount, originalCount - 1)
+
+        // Trigger the manual Rebuild Search Index action and verify full recovery.
+        XCTAssertTrue(app.canRebuildSearchIndex)
+        await app.rebuildSearchIndex()
+        XCTAssertFalse(app.isRebuildingIndex)
+        XCTAssertFalse(app.indexRebuildFailed)
+        XCTAssertNotNil(app.indexRebuildNotice)
+        XCTAssertEqual(app.noteCount, originalCount)
+    }
 }

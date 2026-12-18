@@ -279,6 +279,12 @@ final class AppModel {
     private var spotlightTaskID = UUID()
     private var spotlightIndexedRepoId: Int64?
     private var pendingSpotlightRepoId: Int64?
+    private(set) var isRebuildingIndex = false
+    private(set) var indexRebuildProgress: (done: Int, total: Int)?
+    private(set) var indexRebuildNotice: String?
+    private(set) var indexRebuildFailed = false
+    private var indexRebuildTask: Task<Void, Error>?
+    private var indexRebuildTaskID = UUID()
     /// Session-scoped collapsed heading keys per note path (cleared on session drop / repo issue).
     private var noteFoldState: [PathKey: Set<String>] = [:]
     /// Quiet, auto-dismissing bottom toast for deep-link feedback (e.g. missing note or copied link).
@@ -875,6 +881,13 @@ final class AppModel {
         listener = nil
         openVerifyTask?.cancel()
         openVerifyTask = nil
+        indexRebuildTask?.cancel()
+        indexRebuildTask = nil
+        indexRebuildTaskID = UUID()
+        isRebuildingIndex = false
+        indexRebuildProgress = nil
+        indexRebuildNotice = nil
+        indexRebuildFailed = false
         installPollTask?.cancel()
         installPollTask = nil
         discoveryTask?.cancel()
@@ -2667,6 +2680,11 @@ final class AppModel {
             isInstallSheetActive = false
             openVerifyTask = nil
             discoveryTask = nil
+            indexRebuildTask?.cancel()
+            indexRebuildTask = nil
+            indexRebuildTaskID = UUID()
+            isRebuildingIndex = false
+            indexRebuildProgress = nil
             backgroundCancelTasks = tasksToAwait
         }
         guard let s = session, self.phase == .ready else {
@@ -3787,6 +3805,68 @@ final class AppModel {
     func syncNow() async {
         guard let s = session, s.isDemo || (sessionOwnerVerifiedThisLaunch && repoIssue == nil) else { return }
         await s.engine.sync(.manual)
+    }
+
+    var canRebuildSearchIndex: Bool {
+        guard let s = session, !isRebuildingIndex else { return false }
+        return s.isDemo || (sessionOwnerVerifiedThisLaunch && repoIssue == nil)
+    }
+
+    /// Rebuilds `index.sqlite` from local files on disk without wiping or re-downloading from GitHub.
+    func rebuildSearchIndex() async {
+        guard let s = session, canRebuildSearchIndex else { return }
+        isRebuildingIndex = true
+        indexRebuildProgress = nil
+        indexRebuildNotice = nil
+        indexRebuildFailed = false
+        await saveAllOpenEditors()
+        guard session === s else {
+            isRebuildingIndex = false
+            return
+        }
+        let taskID = UUID()
+        indexRebuildTaskID = taskID
+        let store = s.store
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            try store.rebuildIndex { [weak self] done, total in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRebuildingIndex, self.indexRebuildTaskID == taskID, self.session === s else { return }
+                    self.indexRebuildProgress = (done, total)
+                }
+            }
+        }
+        indexRebuildTask = task
+        do {
+            try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard indexRebuildTaskID == taskID, session === s else { return }
+            isRebuildingIndex = false
+            indexRebuildProgress = nil
+            indexRebuildTask = nil
+            backlinkIndexedSessionId = nil
+            spotlightIndexedRepoId = nil
+            await reloadLists()
+            guard indexRebuildTaskID == taskID, session === s else { return }
+            indexRebuildNotice = String(localized: "Search index rebuilt")
+            indexRebuildFailed = false
+        } catch is CancellationError {
+            if indexRebuildTaskID == taskID {
+                isRebuildingIndex = false
+                indexRebuildProgress = nil
+                indexRebuildTask = nil
+            }
+        } catch {
+            if indexRebuildTaskID == taskID {
+                isRebuildingIndex = false
+                indexRebuildProgress = nil
+                indexRebuildTask = nil
+                indexRebuildNotice = String(localized: "Couldn’t rebuild search index")
+                indexRebuildFailed = true
+            }
+        }
     }
 
     /// Re-checks `GET /user` (matching `selection.userId` every time) and `/user/installations` before updating the
