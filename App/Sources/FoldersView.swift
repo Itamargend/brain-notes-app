@@ -272,7 +272,7 @@ struct FoldersView: View {
         .toolbar {
             #if os(iOS)
             if router.usesStack, isEditingHome {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .confirmationAction) {
                     homeEditDoneButton
                 }
             .sharedBackgroundVisibility(.visible)
