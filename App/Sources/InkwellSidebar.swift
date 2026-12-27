@@ -29,12 +29,16 @@ struct InkwellSidebarContainer<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
+            let height = proxy.size.height
+            let topInset = proxy.safeAreaInsets.top
+            let bottomInset = proxy.safeAreaInsets.bottom
+            let contentHeight = max(height - topInset - bottomInset, 0)
             let sidebarWidth = width * 0.84
             let progress = clamped(openProgress)
-            let cornerRadius = 36 * progress
+            let cornerRadius = 55 * progress
 
             ZStack(alignment: .leading) {
-                InkwellSidebarView(topInset: proxy.safeAreaInsets.top, close: closeSidebar)
+                InkwellSidebarView(topInset: topInset, close: closeSidebar)
                     .frame(width: sidebarWidth)
                     .frame(maxHeight: .infinity)
                     .allowsHitTesting(progress > 0)
@@ -42,7 +46,10 @@ struct InkwellSidebarContainer<Content: View>: View {
 
                 ZStack {
                     content
-                        .frame(width: width, height: proxy.size.height)
+                        .frame(width: width, height: contentHeight)
+                        .padding(.top, topInset)
+                        .padding(.bottom, bottomInset)
+                        .frame(width: width, height: height, alignment: .top)
                         .allowsHitTesting(progress == 0)
 
                     if progress > 0 {
@@ -60,12 +67,19 @@ struct InkwellSidebarContainer<Content: View>: View {
                         .onTapGesture(perform: closeSidebar)
                     }
                 }
-                .frame(width: width, height: proxy.size.height)
+                .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    if colorScheme == .dark {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12 * progress), lineWidth: 0.75)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .offset(x: sidebarWidth * progress)
                 .shadow(color: .black.opacity(0.28 * progress), radius: 18, x: -10, y: 0)
             }
-            .frame(width: width, height: proxy.size.height)
+            .frame(width: width, height: height)
             .clipped()
             .simultaneousGesture(
                 DragGesture(minimumDistance: !isOpen && isAtRoot ? 12 : 10_000)
@@ -73,6 +87,7 @@ struct InkwellSidebarContainer<Content: View>: View {
                     .onEnded { finishOpenDrag($0, width: sidebarWidth) }
             )
         }
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
         .environment(\.inkwellOpenSidebar, openSidebar)
         .onChange(of: isAtRoot) { _, atRoot in
             if !atRoot {
@@ -156,7 +171,8 @@ private struct InkwellSidebarView: View {
                 .font(InkwellTypography.wordmark(size: 28))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 24)
-                .padding(.top, topInset + 18)
+                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44, alignment: .leading)
+                .padding(.top, topInset)
 
             Button(action: close) {
                 HStack(spacing: 12) {
@@ -175,7 +191,7 @@ private struct InkwellSidebarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("inkwell.sidebar.notes")
-            .padding(.top, 28)
+            .padding(.top, 22)
 
             Spacer(minLength: 0)
         }
