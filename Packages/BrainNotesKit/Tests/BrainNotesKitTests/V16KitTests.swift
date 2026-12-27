@@ -77,29 +77,29 @@ import Testing
         #expect(MarkdownEdits.moveCheckedTasksToBottom(in: after, selection: NSRange(location: 0, length: 0)) == nil)
     }
 
-    @Test func listPreferencesAutoSortDefaultsTrueAndRoundTrips() throws {
+    @Test func listPreferencesAutoSortDefaultsFalseAndRoundTrips() throws {
         let defaults = ListPreferences()
-        #expect(defaults.autoSortCheckedTasks == true)
+        #expect(defaults.autoSortCheckedTasks == false)
 
-        // Legacy JSON missing `autoSortCheckedTasks` decodes to `true`.
+        // Legacy JSON missing `autoSortCheckedTasks` decodes to `false`.
         let legacyJSON = Data("{\"sortBy\":\"defaultEdited\",\"newestFirst\":true,\"titleAscending\":true,\"groupByDate\":true}".utf8)
         let decodedLegacy = try JSONDecoder().decode(ListPreferences.self, from: legacyJSON)
-        #expect(decodedLegacy.autoSortCheckedTasks == true)
+        #expect(decodedLegacy.autoSortCheckedTasks == false)
         #expect(decodedLegacy.homeFoldersCollapsed == false)
         #expect(decodedLegacy.collapsedHomeSections == [])
         #expect(decodedLegacy.homeSectionOrder == [])
         #expect(decodedLegacy.homeFolderOrder == [])
 
-        // Explicit `false` and home-section state round-trip cleanly.
+        // An explicitly enabled setting remains configurable and round-trips with home-section state.
         var custom = ListPreferences()
-        custom.autoSortCheckedTasks = false
+        custom.autoSortCheckedTasks = true
         custom.homeFoldersCollapsed = true
         custom.collapsedHomeSections = ["_work"]
         custom.homeSectionOrder = ["_work", "_life"]
         custom.homeFolderOrder = ["_work/Admin", "_life/Trips"]
         let encoded = try JSONEncoder().encode(custom)
         let decoded = try JSONDecoder().decode(ListPreferences.self, from: encoded)
-        #expect(decoded.autoSortCheckedTasks == false)
+        #expect(decoded.autoSortCheckedTasks == true)
         #expect(decoded.homeFoldersCollapsed == true)
         #expect(decoded.collapsedHomeSections == ["_work"])
         #expect(decoded.homeSectionOrder == ["_work", "_life"])

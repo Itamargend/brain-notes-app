@@ -52,7 +52,7 @@ import Testing
         let h = try await makeHarness([
             ("projects/_templates/daily.md", "# Daily Template\n"),
             ("projects/_archive/old.md", "# Archived Plan\n"),
-            ("projects/_folder.md", FolderPlaceholder.text),
+            ("projects/_folder.md", FolderPlaceholder.legacyText),
         ])
 
         let removed = try h.store.removeEmptyOrPlaceholderFolder("projects")

@@ -35,6 +35,11 @@ final class EditorBridge {
     @ObservationIgnored var dismissKeyboard: (() -> Void)?
     @ObservationIgnored var restoreKeyboardIfNeeded: (() -> Void)?
     @ObservationIgnored var onOpenLinkDestination: ((MarkdownEdits.LinkMatch) -> Void)?
+    @ObservationIgnored var onOpenInlineTap: ((MarkdownEdits.InlineTap) -> Void)?
+    /// A rendered note-transclusion card asks the screen to open its source note.
+    @ObservationIgnored var onOpenNotePath: ((String) -> Void)?
+    /// Scrolls a document UTF-16 range into view and optionally puts the caret on it (presentation/navigation only).
+    @ObservationIgnored var scrollToRange: ((NSRange, Bool) -> Void)?
     @ObservationIgnored var undo: (() -> Void)?
     @ObservationIgnored var redo: (() -> Void)?
     @ObservationIgnored var presentFind: (() -> Void)?

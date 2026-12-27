@@ -54,6 +54,8 @@ public enum MarkdownEdits {
         public var isStrikethrough = false
         public var highlight: HighlightColor?
         public var link: LinkMatch?
+        /// A tappable non-link inline item (tag or footnote reference) under the same probe.
+        public var inlineTap: InlineTap?
 
         public init(
             block: BlockStyle = .body,
@@ -63,7 +65,8 @@ public enum MarkdownEdits {
             isUnderline: Bool = false,
             isStrikethrough: Bool = false,
             highlight: HighlightColor? = nil,
-            link: LinkMatch? = nil
+            link: LinkMatch? = nil,
+            inlineTap: InlineTap? = nil
         ) {
             self.block = block
             self.isTask = isTask
@@ -73,6 +76,25 @@ public enum MarkdownEdits {
             self.isStrikethrough = isStrikethrough
             self.highlight = highlight
             self.link = link
+            self.inlineTap = inlineTap
+        }
+    }
+
+    /// A tappable inline item that is not an editable link: an Obsidian tag or a footnote reference.
+    public struct InlineTap: Sendable, Equatable {
+        public enum Kind: Sendable, Equatable {
+            case tag(String)
+            case footnote(id: String)
+        }
+
+        public var wholeRange: NSRange
+        public var title: String
+        public var kind: Kind
+
+        public init(wholeRange: NSRange, title: String, kind: Kind) {
+            self.wholeRange = wholeRange
+            self.title = title
+            self.kind = kind
         }
     }
 
@@ -814,7 +836,15 @@ public enum MarkdownEdits {
                 let absWhole = NSRange(location: paragraph.location + span.whole.location, length: span.whole.length)
                 let absContent = NSRange(location: paragraph.location + span.content.location, length: span.content.length)
                 out.link = LinkMatch(wholeRange: absWhole, title: ns.substring(with: absContent), destination: url, isWiki: false)
-            case .code, .bareURL:
+            case let .tag(name):
+                let absWhole = NSRange(location: paragraph.location + span.whole.location, length: span.whole.length)
+                let absContent = NSRange(location: paragraph.location + span.content.location, length: span.content.length)
+                out.inlineTap = InlineTap(wholeRange: absWhole, title: ns.substring(with: absContent), kind: .tag(name))
+            case let .footnoteReference(id):
+                let absWhole = NSRange(location: paragraph.location + span.whole.location, length: span.whole.length)
+                let absContent = NSRange(location: paragraph.location + span.content.location, length: span.content.length)
+                out.inlineTap = InlineTap(wholeRange: absWhole, title: ns.substring(with: absContent), kind: .footnote(id: id))
+            case .code, .math, .footnoteDefinition, .bareURL:
                 break
             }
         }

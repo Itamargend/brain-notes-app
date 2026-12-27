@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		1230AD8BCB5E2040FCEA1E56 /* AttachmentBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48C9C7AC40CC9E51546D8235 /* AttachmentBlockView.swift */; };
+		518BDBA429975287079E2F78 /* AttachmentSVG.swift in Sources */ = {isa = PBXBuildFile; fileRef = E985C89B5809E40A304D8E3E /* AttachmentSVG.swift */; };
+		A73BF886B4A5E79658A326AF /* NoteEmbedBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8E4A54BABC25132212653F /* NoteEmbedBlockView.swift */; };
+		525A1535041D7D73F1BF0E1F /* NoteEmbedOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6358FCA986329FB902111555 /* NoteEmbedOverlay.swift */; };
 		772CD2F70113FEB55688B20A /* AttachmentInsertSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E06884E37249E3B62E5D59 /* AttachmentInsertSheet.swift */; };
 		2499E2A4283275579620CEAA /* AttachmentMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39A055F7AF2153DF27DB1EAA /* AttachmentMedia.swift */; };
 		A82BD258CACDD76036E74460 /* AttachmentOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B36BF9F072B64E983355C211 /* AttachmentOverlay.swift */; };
@@ -89,6 +92,9 @@
 
 /* Begin PBXFileReference section */
 		48C9C7AC40CC9E51546D8235 /* AttachmentBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentBlockView.swift; sourceTree = "<group>"; };
+		E985C89B5809E40A304D8E3E /* AttachmentSVG.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentSVG.swift; sourceTree = "<group>"; };
+		1C8E4A54BABC25132212653F /* NoteEmbedBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteEmbedBlockView.swift; sourceTree = "<group>"; };
+		6358FCA986329FB902111555 /* NoteEmbedOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteEmbedOverlay.swift; sourceTree = "<group>"; };
 		63E06884E37249E3B62E5D59 /* AttachmentInsertSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentInsertSheet.swift; sourceTree = "<group>"; };
 		39A055F7AF2153DF27DB1EAA /* AttachmentMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentMedia.swift; sourceTree = "<group>"; };
 		B36BF9F072B64E983355C211 /* AttachmentOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentOverlay.swift; sourceTree = "<group>"; };
@@ -272,6 +278,7 @@
 				63E06884E37249E3B62E5D59 /* AttachmentInsertSheet.swift */,
 				39A055F7AF2153DF27DB1EAA /* AttachmentMedia.swift */,
 				B36BF9F072B64E983355C211 /* AttachmentOverlay.swift */,
+				E985C89B5809E40A304D8E3E /* AttachmentSVG.swift */,
 				5B821CCBDD59A83E93048574 /* AttachmentViewer.swift */,
 				ED653B0091F63C96AA6807D8 /* AttentionViews.swift */,
 				362F33D5D219E09810C16193 /* BlackHole.metal */,
@@ -291,6 +298,8 @@
 				262FF8A379E286AB943FEF3B /* Localization.swift */,
 				ACB45D0A812B3FEEFC14E0E5 /* MarkdownViews.swift */,
 				834C25B0CD9266AA1D37FEB8 /* NoteListView.swift */,
+				1C8E4A54BABC25132212653F /* NoteEmbedBlockView.swift */,
+				6358FCA986329FB902111555 /* NoteEmbedOverlay.swift */,
 				B4CAD5ACE653B8B6B1322893 /* NotePDFRenderer.swift */,
 				773ABD77B43F35BEB7874BBF /* NoteScreen.swift */,
 				584141F4888C0469ECF2DDDD /* NoteWindowView.swift */,
@@ -514,6 +523,7 @@
 				772CD2F70113FEB55688B20A /* AttachmentInsertSheet.swift in Sources */,
 				2499E2A4283275579620CEAA /* AttachmentMedia.swift in Sources */,
 				A82BD258CACDD76036E74460 /* AttachmentOverlay.swift in Sources */,
+				518BDBA429975287079E2F78 /* AttachmentSVG.swift in Sources */,
 				9D34D67A93D297977164D09F /* AttachmentViewer.swift in Sources */,
 				A758833F29AB90D63328DC69 /* AttentionViews.swift in Sources */,
 				44C17E675A5BC628567981B7 /* BlackHole.metal in Sources */,
@@ -533,6 +543,8 @@
 				0531A6CC7CCED60FCC332C9C /* Localization.swift in Sources */,
 				127DFCB972A28B3BAF9B17E7 /* MarkdownViews.swift in Sources */,
 				4F7E2AF13A3093BDED718F05 /* NoteListView.swift in Sources */,
+				A73BF886B4A5E79658A326AF /* NoteEmbedBlockView.swift in Sources */,
+				525A1535041D7D73F1BF0E1F /* NoteEmbedOverlay.swift in Sources */,
 				27D4B5481F6AFE453C27BE02 /* NotePDFRenderer.swift in Sources */,
 				FEFFB8E9FA4E527901BB374B /* NoteScreen.swift in Sources */,
 				C898F6925A7F4FD994CE9450 /* NoteWindowView.swift in Sources */,

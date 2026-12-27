@@ -244,6 +244,8 @@ final class AppModel {
     /// Mac focus tracking and multi-selection state.
     var activePane: ActivePane = .sidebar
     var macSearchQuery = ""
+    /// Compact-layout home search text requested by a rendered `#tag` tap (consumed by `FoldersView`).
+    var requestedHomeSearchQuery: String?
     /// Mac sidebar disclosure state for nested folders (in-memory per session).
     var expandedSidebarFolders: Set<String> = []
     var selectedNotePaths: Set<String> = []
@@ -321,7 +323,7 @@ final class AppModel {
     private(set) var blackHole: BlackHoleUIState?
     /// Snapshots waiting for the swirl to finish (or for Undo after delete).
     private var blackHoleSnapshots: [DeletedNoteSnapshot] = []
-    /// Empty-subfolder `_folder.md` placeholders removed alongside a folder delete so Undo restores them too.
+    /// Empty-subfolder placeholder files removed alongside a folder delete so Undo restores them too.
     private var blackHoleDeletedPlaceholders: [String] = []
     private var blackHoleIntensity: BlackHoleIntensity = .light
     private var undoDismissTask: Task<Void, Never>?
@@ -2608,7 +2610,22 @@ final class AppModel {
         }
     }
 
-    /// Opens a linked note from the Backlinks footer (pushes on iPhone so Back returns cleanly; updates list & detail on Mac).
+    /// Remembers a heading/block anchor for the next editor opened at `path` (device-local navigation state only).
+    func stageHeadingJump(_ anchor: String, for path: String) {
+        pendingHeadingJumps[path] = anchor
+    }
+
+    func pendingHeadingJump(for path: String) -> String? {
+        pendingHeadingJumps[path]
+    }
+
+    func consumeHeadingJump(for path: String) -> String? {
+        pendingHeadingJumps.removeValue(forKey: path)
+    }
+
+    private var pendingHeadingJumps: [String: String] = [:]
+
+    /// Opens a linked note from the Backlinks footer or a rendered transclusion card (pushes on iPhone; updates list & detail on Mac).
     func openLinkedNote(path: String, router: Router) async {
         guard PathPolicy.isVisible(path), !FolderPlaceholder.isPlaceholder(path) else { return }
         await saveAllOpenEditors()
@@ -3326,7 +3343,7 @@ final class AppModel {
         }
     }
 
-    /// New Folder or Subfolder: created on disk with `<folder>/_folder.md` and pushed directly to GitHub.
+    /// New Folder or Subfolder: created on disk with `<folder>/.gitkeep` and pushed directly to GitHub.
     func createFolder(named name: String, in parent: String) async -> Result<String, NoteStore.FolderProblem> {
         guard let s = session else { return .failure(.notAllowed) }
         let result: Result<String, NoteStore.FolderProblem> = await Task.detached {
@@ -4614,7 +4631,8 @@ final class Router {
         case let .note(path):
             return listRoute(forNotePath: path)
         case let .compose(folder, _):
-            guard let folder, !folder.isEmpty else { return .inbox }
+            guard let folder else { return .inbox }
+            if folder.isEmpty { return .rootNotes }
             return PathPolicy.isInbox(folder) ? .inbox : .folder(folder)
         case .trashedNote:
             return .trash

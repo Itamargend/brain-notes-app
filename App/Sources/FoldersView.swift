@@ -286,6 +286,18 @@ struct FoldersView: View {
             homeToolbarContent
             #endif
         }
+        .onAppear {
+            if let requested = app.requestedHomeSearchQuery {
+                query = requested
+                app.requestedHomeSearchQuery = nil
+            }
+        }
+        .onChange(of: app.requestedHomeSearchQuery) { _, requested in
+            if let requested {
+                query = requested
+                app.requestedHomeSearchQuery = nil
+            }
+        }
         .noteContextSheets(movingNotePath: $movingNotePath, sharingPayload: $sharingPayload)
         .environment(\.bnRequestMoveNote, { path in movingNotePath = path })
         .environment(\.bnRequestShareNote, { payload in sharingPayload = payload })
@@ -472,9 +484,23 @@ struct FoldersView: View {
                     systemImage: "tray",
                     count: app.inboxCount,
                     accessibilityID: "home.inbox",
+                    composeFolder: nil,
                     onNewFolder: { folderDialogs.presentCreateFolder(parent: "") }
                 )
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
+
+                if !app.rootNotes.isEmpty {
+                    MacSidebarSmartRow(
+                        route: .rootNotes,
+                        rowID: "smart:rootNotes",
+                        title: String(localized: "Notes"),
+                        systemImage: "doc.text",
+                        count: app.rootNotes.count,
+                        accessibilityID: "home.rootNotes",
+                        composeFolder: "",
+                        onNewFolder: { folderDialogs.presentCreateFolder(parent: "") }
+                    )
+                }
 
                 ForEach(sections) { node in
                     MacSidebarHomeSectionHeader(
@@ -570,6 +596,10 @@ struct FoldersView: View {
             Section {
                 HomeEditStaticRow(title: String(localized: "Inbox"), systemImage: "tray")
                     .accessibilityIdentifier("home.edit.inbox")
+                if !app.rootNotes.isEmpty {
+                    HomeEditStaticRow(title: String(localized: "Notes"), systemImage: "doc.text")
+                        .accessibilityIdentifier("home.edit.rootNotes")
+                }
             }
             ForEach(orderedHomeSections) { section in
                 let children = orderedHomeChildren(section)
@@ -717,6 +747,12 @@ struct FoldersView: View {
                 }
                 .accessibilityIdentifier("home.inbox")
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
+                if !app.rootNotes.isEmpty {
+                    RouteLink(.rootNotes) {
+                        CountRow(title: String(localized: "Notes"), systemImage: "doc.text", count: app.rootNotes.count)
+                    }
+                    .accessibilityIdentifier("home.rootNotes")
+                }
             }
             ForEach(orderedHomeSections) { node in
                 Section(isExpanded: homeSectionExpansionBinding(for: node)) {
@@ -1334,6 +1370,7 @@ private struct MacSidebarSmartRow: View {
     let systemImage: String
     let count: Int
     let accessibilityID: String
+    let composeFolder: String?
     let onNewFolder: () -> Void
 
     var body: some View {
@@ -1358,7 +1395,7 @@ private struct MacSidebarSmartRow: View {
         Button {
             app.clearNoteSelection()
             app.activePane = .editor
-            router.open(.compose(folder: nil, id: UUID()))
+            router.open(.compose(folder: composeFolder, id: UUID()))
         } label: {
             Label("New Note", systemImage: "square.and.pencil")
         }

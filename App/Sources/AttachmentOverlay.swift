@@ -27,6 +27,11 @@ enum AttachmentBlockMetrics {
             let wantedWidth = embed.width.map { min(CGFloat($0) * scale, width) } ?? min(width, naturalWidth)
             let uncapped = wantedWidth * aspect
             mediaHeight = min(uncapped, 430 * scale)
+        case let .svg(svg):
+            let aspect = svg.pixelSize.height / max(1, svg.pixelSize.width)
+            let naturalWidth = max(1, svg.pixelSize.width)
+            let wantedWidth = embed.width.map { min(CGFloat($0) * scale, width) } ?? min(width, naturalWidth)
+            mediaHeight = min(wantedWidth * aspect, 430 * scale)
         case let .pdf(pdf):
             let aspect = pdf.firstPageSize.height / max(1, pdf.firstPageSize.width)
             let wantedWidth = embed.width.map { min(CGFloat($0) * scale, width) } ?? width
@@ -42,6 +47,7 @@ enum AttachmentBlockMetrics {
         let aspect: CGFloat?
         switch media {
         case let .image(image): aspect = image.pixelSize.width / max(1, image.pixelSize.height)
+        case let .svg(svg): aspect = svg.pixelSize.width / max(1, svg.pixelSize.height)
         case let .pdf(pdf): aspect = pdf.firstPageSize.width / max(1, pdf.firstPageSize.height)
         default: aspect = nil
         }
@@ -77,6 +83,8 @@ struct AttachmentBlockState {
         case .unsupported: String(localized: "This file cannot be shown")
         case let .image(image):
             String(localized: "\(Int(image.pixelSize.width)) × \(Int(image.pixelSize.height))")
+        case let .svg(svg):
+            String(localized: "\(Int(svg.pixelSize.width)) × \(Int(svg.pixelSize.height))")
         case let .pdf(pdf):
             pdf.pageCount == 1 ? String(localized: "1 page") : String(localized: "\(pdf.pageCount) pages")
         }
@@ -84,7 +92,7 @@ struct AttachmentBlockState {
 
     var accessibilityLabel: String {
         switch embed.kind {
-        case .image: String(localized: "Image attachment \(title)")
+        case .image, .svg: String(localized: "Image attachment \(title)")
         case .pdf: String(localized: "PDF attachment \(title)")
         }
     }

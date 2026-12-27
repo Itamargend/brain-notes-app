@@ -387,18 +387,19 @@ actor RecordingClient: GitHubClient {
         await other.sync()
 
         let result = try await mover.createFolder(named: "Ideas", in: "notes")
-        #expect(result.added == ["notes/Ideas/_folder.md"])
+        #expect(result.added == ["notes/Ideas/.gitkeep"])
         #expect(result.folder?.to == "notes/Ideas")
         #expect(landedCommit(result) != nil)
-        #expect(await h.fake.text("notes/Ideas/_folder.md") == FolderPlaceholder.text)
-        #expect(h.local("notes/Ideas/_folder.md") == FolderPlaceholder.text)
-        #expect(h.store.status(of: "notes/Ideas/_folder.md") == .synced)
+        #expect(await h.fake.text("notes/Ideas/.gitkeep") == FolderPlaceholder.text)
+        #expect(h.local("notes/Ideas/.gitkeep") == FolderPlaceholder.text)
+        #expect(h.store.status(of: "notes/Ideas/.gitkeep") == .synced)
         #expect(await h.fake.history().last?.hasPrefix("notes: add folder notes/Ideas\n") == true)
 
         // On the other device the folder shows, with no note in it.
         await other.sync()
         let visible = other.store.journal.allFiles().map(\.path).filter(PathPolicy.isVisible)
-        let (notes, folders) = FolderPlaceholder.listing(visible)
+        let folders = other.store.activePlaceholderFolders()
+        let notes = visible.filter { !FolderPlaceholder.isPlaceholder($0) }
         let tree = FolderNode.tree(paths: notes, emptyFolders: other.store.files.emptyFolders() + folders)
         let notesNode = try #require(tree.first { $0.path == "notes" })
         #expect(notesNode.children.map(\.path) == ["notes/Ideas"])
@@ -406,15 +407,15 @@ actor RecordingClient: GitHubClient {
 
         // A note moved in later sits next to the placeholder; the placeholder stays put.
         try await mover.moveNote("todo.md", toFolder: "notes/Ideas")
-        #expect(await h.fake.has("notes/Ideas/_folder.md"))
+        #expect(await h.fake.has("notes/Ideas/.gitkeep"))
         #expect(await h.fake.text("notes/Ideas/todo.md") == "# Todo\n- one\n- two\n")
     }
 
     @Test func aHebrewFolderAtTheTop() async throws {
         let (h, mover, _, _) = try await setUp()
         let result = try await mover.createFolder(named: "רעיונות חדשים", in: "")
-        #expect(result.added == ["רעיונות חדשים/_folder.md"])
-        #expect(await h.fake.has("רעיונות חדשים/_folder.md"))
+        #expect(result.added == ["רעיונות חדשים/.gitkeep"])
+        #expect(await h.fake.has("רעיונות חדשים/.gitkeep"))
     }
 
     @Test func aNewFolderIsAllOrNothing() async throws {
@@ -435,8 +436,8 @@ actor RecordingClient: GitHubClient {
         let (h, mover, _, _) = try await setUp()
         let folder = try h.store.createFolder(named: "Later", in: "")
         let result = try await mover.keepFolderOnGitHub(folder)
-        #expect(result.added == ["Later/_folder.md"])
-        #expect(await h.fake.has("Later/_folder.md"))
+        #expect(result.added == ["Later/.gitkeep"])
+        #expect(await h.fake.has("Later/.gitkeep"))
         #expect(try await mover.keepFolderOnGitHub("notes").outcome == .noCommit, "a folder with notes needs nothing")
         await #expect(throws: MoveProblem.notFound("nowhere")) { try await mover.keepFolderOnGitHub("nowhere") }
     }

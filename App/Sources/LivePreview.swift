@@ -22,6 +22,12 @@ extension NSAttributedString.Key {
     static let bnWikiTarget = NSAttributedString.Key("bnWikiTarget")
     /// An external or relative Markdown link's destination URL/path.
     static let bnExternalLink = NSAttributedString.Key("bnExternalLink")
+    /// A normalized inline tag name, without its leading `#`.
+    static let bnTag = NSAttributedString.Key("bnTag")
+    /// A footnote ID, on both references and definition labels.
+    static let bnFootnoteID = NSAttributedString.Key("bnFootnoteID")
+    /// `true` on a footnote definition's visible ID, `false` or absent on a reference.
+    static let bnFootnoteDefinition = NSAttributedString.Key("bnFootnoteDefinition")
     /// What `MarkdownLayoutFragment` draws for this paragraph, instead of the marks it stands for.
     static let bnLineDecoration = NSAttributedString.Key("bnLineDecoration")
 }
@@ -46,8 +52,14 @@ final class LineDecoration: NSObject {
         case headingDisclosure(collapsed: Bool)
         /// A paragraph inside a collapsed heading section: zero height, skipped in drawing (bytes stay untouched).
         case foldedLine
-        /// A standalone image/PDF embed whose source stays in the note while a native attachment block draws over it.
+        /// A standalone image/PDF/SVG embed whose source stays in the note while a native attachment block draws over it.
         case attachmentAnchor
+        /// Callout block parts. `collapsed` is non-nil on a foldable callout's first line.
+        case calloutFirst(kind: CalloutKind, title: String, collapsed: Bool?, isLast: Bool)
+        case calloutMiddle(kind: CalloutKind)
+        case calloutLast(kind: CalloutKind)
+        /// A standalone note transclusion whose source stays in the note while a native bordered card draws over it.
+        case noteEmbedAnchor
     }
 
     let kind: Kind
@@ -79,7 +91,7 @@ final class LineDecoration: NSObject {
     var isTable: Bool { kind == .tableAnchor || kind == .tableHidden }
 
     /// Any paragraph whose text is hidden from TextKit drawing (tables and folded heading bodies).
-    var isHiddenLine: Bool { isTable || kind == .foldedLine || kind == .attachmentAnchor }
+    var isHiddenLine: Bool { isTable || kind == .foldedLine || kind == .attachmentAnchor || kind == .noteEmbedAnchor }
 }
 
 enum LivePreviewMetrics {
@@ -155,6 +167,20 @@ extension PlatformColor {
         case .amber: PlatformColor(red: 0.96, green: 0.76, blue: 0.16, alpha: 0.28)
         }
     }
+
+    /// Obsidian's callout colors, adapted only slightly for legibility in both appearances.
+    static func bnCallout(_ kind: CalloutKind) -> PlatformColor {
+        switch kind {
+        case .note, .info, .todo: PlatformColor(red: 0.10, green: 0.48, blue: 0.92, alpha: 1)
+        case .abstract: PlatformColor(red: 0.00, green: 0.62, blue: 0.70, alpha: 1)
+        case .tip, .success: PlatformColor(red: 0.10, green: 0.62, blue: 0.32, alpha: 1)
+        case .question: PlatformColor(red: 0.76, green: 0.55, blue: 0.05, alpha: 1)
+        case .warning: PlatformColor(red: 0.90, green: 0.43, blue: 0.03, alpha: 1)
+        case .failure, .danger, .bug: PlatformColor(red: 0.86, green: 0.18, blue: 0.20, alpha: 1)
+        case .example: PlatformColor(red: 0.55, green: 0.34, blue: 0.90, alpha: 1)
+        case .quote: PlatformColor.bnSecondary
+        }
+    }
 }
 
 // MARK: - the attributes
@@ -180,6 +206,13 @@ enum MarkdownStyler {
         var height: CGFloat
     }
 
+    /// A standalone note transclusion, as styling and the native card over it see it.
+    struct NoteEmbedSpan: Equatable {
+        var range: NSRange
+        var embed: NoteEmbed
+        var height: CGFloat
+    }
+
     /// What styling needs from outside the paragraph.
     struct Context {
         var fences = FencedCode()
@@ -187,6 +220,14 @@ enum MarkdownStyler {
         var tables: [TableSpan] = []
         /// Standalone attachment embeds, hidden the same way: the visual block is native and the bytes stay Markdown.
         var attachments: [AttachmentSpan] = []
+        /// Standalone note transclusions, also hidden behind native cards.
+        var noteEmbeds: [NoteEmbedSpan] = []
+        /// Obsidian callout blocks in document order.
+        var calloutSections: [CalloutSpan] = []
+        /// UTF-16 starts of callouts whose body is visually collapsed in this editing session.
+        var collapsedCallouts: Set<Int> = []
+        /// Display-math blocks delimited by standalone `$$` lines.
+        var mathBlocks: [DisplayMathBlock] = []
         /// Tracked for caret changes; syntax marks stay hidden whenever `hidesMarks` is on (Apple Notes WYSIWYG).
         var revealed: NSRange?
         /// Off while VoiceOver runs: what it reads and where the caret stops are then what is on screen.
@@ -207,6 +248,25 @@ enum MarkdownStyler {
         func isFolded(_ location: Int) -> Bool {
             guard hidesMarks, !foldedRanges.isEmpty else { return false }
             return HeadingSections.isFolded(location: location, in: foldedRanges)
+        }
+
+        enum CalloutPart: Equatable {
+            case first
+            case middle
+            case last
+        }
+
+        /// The callout containing a paragraph that starts exactly at `paragraphStart`, and which visual part it is.
+        func callout(at paragraphStart: Int, paragraphEnd: Int) -> (span: CalloutSpan, part: CalloutPart, collapsed: Bool)? {
+            for span in calloutSections {
+                guard paragraphStart >= span.range.location, paragraphStart < NSMaxRange(span.range) else { continue }
+                if paragraphStart == span.firstLineRange.location {
+                    return (span, .first, collapsedCallouts.contains(span.range.location))
+                }
+                let part: CalloutPart = paragraphEnd >= NSMaxRange(span.range) ? .last : .middle
+                return (span, part, collapsedCallouts.contains(span.range.location))
+            }
+            return nil
         }
 
         /// Returns `true` if the paragraph at `paragraphStart` is a collapsed foldable heading, `false` if expanded, or `nil` if not foldable.
@@ -255,6 +315,15 @@ enum MarkdownStyler {
         let body: PlatformFont
         lazy var hidden = PlatformFont.systemFont(ofSize: 0.01)
         lazy var code = PlatformFont.monospacedSystemFont(ofSize: body.pointSize * 0.94, weight: .regular)
+        /// Serif math keeps TeX source readable without pretending to be a full LaTeX renderer.
+        lazy var math: PlatformFont = {
+            #if os(iOS)
+            return UIFont(name: "Georgia", size: body.pointSize * 0.98) ?? code
+            #else
+            return NSFont(name: "Georgia", size: body.pointSize * 0.98) ?? code
+            #endif
+        }()
+        lazy var footnote: PlatformFont = PlatformFont.systemFont(ofSize: max(9, body.pointSize * 0.78))
         lazy var hiddenMarkAttributes: [NSAttributedString.Key: Any] = [.font: hidden, .foregroundColor: PlatformColor.clear, .bnHiddenMark: true]
         lazy var shownMarkAttributes: [NSAttributedString.Key: Any] = [.foregroundColor: PlatformColor.bnMark]
         lazy var codeSpanAttributes: [NSAttributedString.Key: Any] = [.font: code, .backgroundColor: PlatformColor.bnCodeFill]
@@ -528,6 +597,19 @@ enum MarkdownStyler {
             style.paragraphSpacing = 0
             decoration = LineDecoration(kind: .codeMiddle, rightToLeft: rtl, lead: 0, scale: palette.scale)
         }
+        // Footnote definition paragraphs read as quiet reference material, with only their raw label hidden.
+        if line.spans.contains(where: { span in
+            if case .footnoteDefinition = span.kind { return span.whole.location <= 3 }
+            return false
+        }) {
+            font = palette.footnote
+            color = .bnSecondary
+            style.paragraphSpacing = 2
+            style.headIndent = 10 * palette.scale
+            if decoration == nil {
+                style.firstLineHeadIndent = 0
+            }
+        }
         if hasHiddenMarker {
             style.minimumLineHeight = ceil(lineHeight(of: font))
         }
@@ -555,27 +637,90 @@ enum MarkdownStyler {
                 storage.setAttributes(palette.foldedParagraphAttributes, range: enclosing)
                 return
             }
+            let mathRole = DisplayMathBlocks.role(at: paragraph.location, in: context.mathBlocks)
+            if mathRole == .opening || mathRole == .closing {
+                storage.setAttributes(palette.foldedParagraphAttributes, range: enclosing)
+                return
+            }
             var units = [UInt16](repeating: 0, count: paragraph.length)
             ns.getCharacters(&units, range: paragraph)
             let role = context.fences.role(ofParagraphAt: paragraph.location)
             let mono = context.fences.isMonostyled(at: paragraph.location)
             let line = MarkdownInline.line(units: units, fence: role, monostyled: mono)
-            let marks = line.marks
-            let rtl = isRightToLeft(units, line: line, marks: marks, role: role, monostyled: mono, at: paragraph.location, in: ns)
+            var marks = line.marks
             let shown = context.shows(enclosing)
+            let callout = shown ? nil : context.callout(at: paragraph.location, paragraphEnd: NSMaxRange(enclosing))
+            if let callout, callout.part == .first {
+                let relative = NSRange(location: callout.span.titleSourceRange.location - paragraph.location, length: callout.span.titleSourceRange.length)
+                if relative.location >= 0, NSMaxRange(relative) <= units.count {
+                    marks.append(relative)
+                }
+            }
+            if callout != nil, let quoteMark = rawQuoteMarker(in: units), !marks.contains(where: { NSIntersectionRange($0, quoteMark).length == quoteMark.length }) {
+                marks.append(quoteMark)
+            }
+            marks.sort { $0.location == $1.location ? $0.length < $1.length : $0.location < $1.location }
+            let rtl = isRightToLeft(units, line: line, marks: marks, role: role, monostyled: mono, at: paragraph.location, in: ns)
             let headingCollapsed: Bool?
             if case .heading = line.block {
                 headingCollapsed = context.foldableHeadingState(at: paragraph.location)
             } else {
                 headingCollapsed = nil
             }
-            let attrs = lookAttributes(of: line, units: units, role: role, rightToLeft: rtl, shown: shown, headingCollapsed: headingCollapsed, palette: palette)
+            var attrs = lookAttributes(of: line, units: units, role: role, rightToLeft: rtl, shown: shown, headingCollapsed: headingCollapsed, palette: palette)
+            if mathRole == .content {
+                attrs[.font] = palette.math
+                if let paragraphStyle = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                    paragraphStyle.alignment = .center
+                    attrs[.paragraphStyle] = paragraphStyle
+                }
+            }
+            if let callout {
+                let kind: LineDecoration.Kind
+                switch callout.part {
+                case .first:
+                    kind = .calloutFirst(kind: callout.span.kind, title: callout.span.displayTitle, collapsed: callout.span.isFoldable ? callout.collapsed : nil, isLast: NSMaxRange(enclosing) >= NSMaxRange(callout.span.range))
+                case .middle:
+                    kind = .calloutMiddle(kind: callout.span.kind)
+                case .last:
+                    kind = .calloutLast(kind: callout.span.kind)
+                }
+                attrs[.bnLineDecoration] = LineDecoration(kind: kind, rightToLeft: rtl, lead: 0, scale: context.zoomScale)
+                attrs[.foregroundColor] = PlatformColor.bnText
+                if callout.part == .first {
+                    attrs[.font] = palette.font(level: line.headingLevel, bold: true)
+                }
+                if let paragraphStyle = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                    let indent = 28 * palette.scale
+                    paragraphStyle.firstLineHeadIndent = indent
+                    paragraphStyle.headIndent = indent
+                    paragraphStyle.paragraphSpacing = 0
+                    paragraphStyle.paragraphSpacingBefore = callout.part == .first ? 5 * palette.scale : 0
+                    attrs[.paragraphStyle] = paragraphStyle
+                }
+            }
             storage.setAttributes(attrs, range: enclosing)
             applySpans(of: line, units: units, marks: marks, level: line.headingLevel, to: storage, at: paragraph.location, shown: shown, palette: palette)
         }
         hideTables(storage, in: whole, context: context, palette: palette)
         hideAttachments(storage, in: whole, context: context, palette: palette)
+        hideNoteEmbeds(storage, in: whole, context: context, palette: palette)
         storage.endEditing()
+    }
+
+    /// The literal quote marker at a line's start, including lines like bare `>` that `MarkdownLine` does not classify
+    /// as a normal quote because they have no following space.
+    private static func rawQuoteMarker(in units: [UInt16]) -> NSRange? {
+        var i = 0
+        var spaces = 0
+        while i < units.count, units[i] == 0x20, spaces < 4 {
+            i += 1
+            spaces += 1
+        }
+        guard spaces <= 3, i < units.count, units[i] == 0x3E else { return nil }
+        var end = i + 1
+        if end < units.count, (units[end] == 0x20 || units[end] == 0x09) { end += 1 }
+        return NSRange(location: 0, length: end)
     }
 
     /// A paragraph's direction. Tagged code reads left to right, even inside a Hebrew note; bare Monostyled blocks follow
@@ -639,7 +784,7 @@ enum MarkdownStyler {
                     storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: content)
                 case .underline:
                     storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: content)
-                case .highlight, .code, .wikiLink, .link, .bareURL:
+                case .highlight, .code, .wikiLink, .link, .tag, .math, .footnoteReference, .footnoteDefinition, .bareURL:
                     break
                 }
             }
@@ -687,6 +832,33 @@ enum MarkdownStyler {
                         .foregroundColor: PlatformColor.bnAccent,
                         .underlineStyle: NSUnderlineStyle.single.rawValue,
                         .bnExternalLink: urlText,
+                    ], range: content)
+                case let .tag(name):
+                    storage.addAttributes([
+                        .foregroundColor: PlatformColor.bnAccent,
+                        .backgroundColor: PlatformColor.bnAccent.withAlphaComponent(0.11),
+                        .bnTag: name,
+                    ], range: content)
+                case .math:
+                    storage.addAttributes([
+                        .font: palette.math,
+                        .foregroundColor: PlatformColor.bnAccent,
+                    ], range: content)
+                case let .footnoteReference(id):
+                    storage.addAttributes([
+                        .font: palette.footnote,
+                        .foregroundColor: PlatformColor.bnAccent,
+                        .baselineOffset: NSNumber(value: Double(palette.body.pointSize * 0.34)),
+                        .bnFootnoteID: id,
+                        .bnFootnoteDefinition: false,
+                    ], range: content)
+                case let .footnoteDefinition(id):
+                    storage.addAttributes([
+                        .font: palette.footnote,
+                        .foregroundColor: PlatformColor.bnAccent,
+                        .baselineOffset: NSNumber(value: Double(palette.body.pointSize * 0.30)),
+                        .bnFootnoteID: id,
+                        .bnFootnoteDefinition: true,
                     ], range: content)
                 case .bold, .italic, .strikethrough, .underline:
                     break
@@ -763,10 +935,36 @@ enum MarkdownStyler {
         }
     }
 
+    /// A note transclusion's one source line reserves exactly the room its native card needs.
+    private static func hideNoteEmbeds(_ storage: NSTextStorage, in whole: NSRange, context: Context, palette: Palette) {
+        guard !context.noteEmbeds.isEmpty else { return }
+        for span in context.noteEmbeds {
+            if context.isFolded(span.range.location) { continue }
+            let touched = NSIntersectionRange(span.range, whole)
+            guard touched.length > 0 else { continue }
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byClipping
+            style.minimumLineHeight = span.height
+            style.maximumLineHeight = span.height
+            style.paragraphSpacing = 0
+            storage.setAttributes([
+                .font: palette.hidden,
+                .foregroundColor: PlatformColor.clear,
+                .bnHiddenMark: true,
+                .paragraphStyle: style,
+                .bnLineDecoration: LineDecoration(kind: .noteEmbedAnchor, rightToLeft: false, lead: 0),
+            ], range: touched)
+        }
+    }
+
     /// What the styling reserves for an embed before its media has reported dimensions.
     static func estimatedAttachmentHeight(_ embed: AttachmentEmbed, scale: CGFloat = 1.0) -> CGFloat {
         let base: CGFloat = embed.kind == .pdf ? 380 : 280
         return ceil(base * scale + 44)
+    }
+
+    static func estimatedNoteEmbedHeight(scale: CGFloat = 1.0) -> CGFloat {
+        ceil(132 * scale + 24)
     }
 
     static func estimatedTableHeight(_ table: MarkdownTable, scale: CGFloat = 1.0) -> CGFloat {
@@ -919,13 +1117,108 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
             context.fill(CGRect(x: containerLeft + padding, y: y, width: containerWidth - 2 * padding, height: 1))
         case .codeFirst, .codeMiddle, .codeLast:
             drawCodeBand(decoration.kind, in: context)
+        case let .calloutFirst(kind, title, collapsed, isLast):
+            drawCallout(kind: kind, title: title, isFirst: true, isLast: isLast, collapsed: collapsed, rightToLeft: decoration.rightToLeft, scale: scale, in: context)
+        case let .calloutMiddle(kind):
+            drawCallout(kind: kind, title: nil, isFirst: false, isLast: false, collapsed: nil, rightToLeft: decoration.rightToLeft, scale: scale, in: context)
+        case let .calloutLast(kind):
+            drawCallout(kind: kind, title: nil, isFirst: false, isLast: true, collapsed: nil, rightToLeft: decoration.rightToLeft, scale: scale, in: context)
         case let .headingDisclosure(collapsed):
             let slotWidth = LivePreviewMetrics.headingDisclosureSlot(scale: scale)
             let slot = markerSlot(lead: 0, rightToLeft: decoration.rightToLeft, scale: scale, slotWidth: slotWidth)
             drawHeadingDisclosure(collapsed: collapsed, rightToLeft: decoration.rightToLeft, scale: scale, in: slot, context: context)
-        case .tableAnchor, .tableHidden, .foldedLine, .attachmentAnchor:
+        case .tableAnchor, .tableHidden, .foldedLine, .attachmentAnchor, .noteEmbedAnchor:
             break
         }
+    }
+
+    private func drawCallout(kind: CalloutKind, title visibleTitle: String?, isFirst: Bool, isLast: Bool, collapsed: Bool?, rightToLeft: Bool, scale: CGFloat, in context: CGContext) {
+        let tint = PlatformColor.bnCallout(kind)
+        let radius: CGFloat = 9 * scale
+        let band = CGRect(x: containerLeft + padding - 4, y: 0, width: containerWidth - 2 * padding + 8, height: layoutFragmentFrame.height)
+        guard band.width > 2, band.height > 0 else { return }
+        var rounded = band
+        if !isFirst {
+            rounded.origin.y -= radius
+            rounded.size.height += radius
+        }
+        if !isLast {
+            rounded.size.height += radius
+        }
+        context.saveGState()
+        context.clip(to: band)
+        let path = CGMutablePath()
+        path.addRoundedRect(in: rounded, cornerWidth: radius, cornerHeight: radius)
+        context.addPath(path)
+        context.setFillColor(tint.withAlphaComponent(0.085).cgColor)
+        context.fillPath()
+        context.restoreGState()
+
+        let barWidth: CGFloat = 3.5 * scale
+        let barX = rightToLeft ? band.maxX - barWidth - 4 : band.minX + 4
+        let bar = CGRect(x: barX, y: band.minY + 3, width: barWidth, height: max(1, band.height - 6))
+        context.setFillColor(tint.cgColor)
+        let barPath = CGMutablePath()
+        barPath.addRoundedRect(in: bar, cornerWidth: barWidth / 2, cornerHeight: barWidth / 2)
+        context.addPath(barPath)
+        context.fillPath()
+
+        guard isFirst, let line = textLineFragments.first else { return }
+        let iconSide = 15 * scale
+        let contentLeading = rightToLeft ? band.maxX - 13 * scale - iconSide : band.minX + 13 * scale
+        let iconRect = CGRect(x: contentLeading, y: line.typographicBounds.midY - iconSide / 2, width: iconSide, height: iconSide)
+        drawCalloutSymbol(kind: kind, in: iconRect, tint: tint, scale: scale)
+
+        let font = PlatformFont.systemFont(ofSize: PlatformFont.preferredFont(forTextStyle: .body).pointSize * scale, weight: .semibold)
+        let title = visibleTitle ?? kind.rawValue.capitalized
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
+        let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: attrs))
+        let textX = rightToLeft
+            ? contentLeading - 7 * scale - CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+            : contentLeading + iconSide + 7 * scale
+        let baselineY = line.typographicBounds.minY + line.glyphOrigin.y
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: textX, y: baselineY)
+        CTLineDraw(ctLine, context)
+        context.restoreGState()
+
+        if let collapsed {
+            let slotSide = LivePreviewMetrics.headingDisclosureSlot(scale: scale)
+            let slot = CGRect(x: rightToLeft ? band.minX + 6 * scale : band.maxX - slotSide - 6 * scale,
+                              y: line.typographicBounds.minY,
+                              width: slotSide,
+                              height: line.typographicBounds.height)
+            drawHeadingDisclosure(collapsed: collapsed, rightToLeft: rightToLeft, scale: scale, in: slot, context: context)
+        }
+    }
+
+    private func drawCalloutSymbol(kind: CalloutKind, in rect: CGRect, tint: PlatformColor, scale: CGFloat) {
+        let name: String
+        switch kind {
+        case .note: name = "pencil.line"
+        case .abstract: name = "doc.text.magnifyingglass"
+        case .info: name = "info.circle"
+        case .todo: name = "checklist"
+        case .tip: name = "lightbulb"
+        case .success: name = "checkmark.circle"
+        case .question: name = "questionmark.circle"
+        case .warning: name = "exclamationmark.triangle"
+        case .failure: name = "xmark.octagon"
+        case .danger: name = "bolt.trianglebadge.exclamationmark"
+        case .bug: name = "ladybug"
+        case .example: name = "list.bullet.rectangle"
+        case .quote: name = "quote.opening"
+        }
+        #if os(iOS)
+        let configuration = UIImage.SymbolConfiguration(pointSize: rect.height, weight: .semibold, scale: .small)
+        let image = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(tint, renderingMode: .alwaysOriginal)
+        image?.draw(in: rect)
+        #else
+        let configuration = NSImage.SymbolConfiguration(pointSize: rect.height, weight: .semibold)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        image?.draw(in: rect)
+        #endif
     }
 
     private func drawHeadingDisclosure(collapsed: Bool, rightToLeft: Bool, scale: CGFloat, in slot: CGRect, context: CGContext) {
@@ -1058,15 +1351,19 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
     /// How tall a table's grid is, given its place among the tables. Set by the editor's grid.
     var tableHeight: ((MarkdownTable, Int) -> CGFloat)?
     var attachmentHeight: ((AttachmentEmbed, Int) -> CGFloat)?
+    var noteEmbedHeight: ((NoteEmbed, Int) -> CGFloat)?
     /// A table is being typed by hand, as the caret is on its lines: it stays text until the caret leaves them. `|---|-` is
     /// a valid delimiter row well before `|---|---|` is finished, and what comes next must go on being typed there.
     private var isTypingATable = false
     /// A caret on an embed's source line keeps that line editable Markdown instead of a native block.
     private var caretIsOnAnAttachment = false
+    private var caretIsOnANoteEmbed = false
     /// The list of tables changed since the editor's grid last looked.
     private var tablesDidChange = false
     /// The list of standalone attachment embeds changed since the editor's overlay last looked.
     private var attachmentsDidChange = false
+    /// The list of standalone note transclusions changed since their overlay last looked.
+    private var noteEmbedsDidChange = false
     /// Whether this note has at least one collapsible section heading (`##`..`######`, or `#` below the title).
     var hasFoldableHeadings: Bool { context.hidesMarks && context.headingSections.contains(where: \.isFoldable) }
     var hasCollapsedHeadings: Bool { context.hidesMarks && !context.collapsedHeadings.isEmpty }
@@ -1108,6 +1405,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let attachmentCaret = focused && selection.length == 0 ? selection.location : nil
         caretIsOnAnAttachment = caretIsInsideAttachmentEmbed(attachmentCaret)
         context.attachments = scannedAttachments(caret: attachmentCaret)
+        caretIsOnANoteEmbed = caretIsInsideNoteEmbed(attachmentCaret)
+        context.noteEmbeds = scannedNoteEmbeds(caret: attachmentCaret)
+        context.calloutSections = CalloutSections.scan(ns, fences: context.fences)
+        context.collapsedCallouts = Set(context.calloutSections.filter(\.startsCollapsed).map(\.range.location))
+        context.mathBlocks = DisplayMathBlocks.scan(ns, fences: context.fences)
+        recomputeFoldedRanges()
         restyleAll()
     }
 
@@ -1220,6 +1523,59 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         return AttachmentMarkdown.standaloneEmbed(ns.substring(with: NSRange(location: start, length: contentsEnd - start))) != nil
     }
 
+    /// Every standalone note transclusion in document order, under the same caret/fence/table rules as attachments.
+    private func scannedNoteEmbeds(caret: Int? = nil) -> [MarkdownStyler.NoteEmbedSpan] {
+        var out: [MarkdownStyler.NoteEmbedSpan] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byParagraphs, .substringNotRequired]) { [self] _, contents, enclosing, _ in
+            guard contents.length > 0, self.context.fences.role(ofParagraphAt: contents.location) == .none else { return }
+            if self.context.tables.contains(where: { NSIntersectionRange($0.range, enclosing).length > 0 }) { return }
+            var units = [UInt16](repeating: 0, count: contents.length)
+            self.ns.getCharacters(&units, range: contents)
+            let paragraph = String(decoding: units, as: UTF16.self)
+            guard let embed = NoteEmbedMarkdown.standaloneEmbed(paragraph) else { return }
+            if let caret, self.holdsCaret(enclosing, caret) { return }
+            let height = self.noteEmbedHeight?(embed, out.count) ?? MarkdownStyler.estimatedNoteEmbedHeight(scale: self.context.zoomScale)
+            out.append(MarkdownStyler.NoteEmbedSpan(range: enclosing, embed: embed, height: height))
+        }
+        return out
+    }
+
+    /// Whether the caret's own paragraph is a standalone note embed, independent of whether it is currently hidden.
+    private func caretIsInsideNoteEmbed(_ caret: Int?) -> Bool {
+        guard let caret, caret <= ns.length else { return false }
+        let paragraphRange = ns.paragraphRange(for: NSRange(location: min(caret, ns.length), length: 0))
+        guard context.fences.role(ofParagraphAt: paragraphRange.location) == .none else { return false }
+        var start = 0, contentsEnd = 0
+        ns.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: min(caret, ns.length), length: 0))
+        guard contentsEnd >= start else { return false }
+        return NoteEmbedMarkdown.standaloneEmbed(ns.substring(with: NSRange(location: start, length: contentsEnd - start))) != nil
+    }
+
+    /// Looks for note transclusions again after an edit.
+    private func rescanNoteEmbeds(caret: Int? = nil) -> [NSRange] {
+        let old = context.noteEmbeds
+        let fresh = scannedNoteEmbeds(caret: caret)
+        context.noteEmbeds = fresh
+        guard old != fresh else { return [] }
+        noteEmbedsDidChange = true
+        var ranges: [NSRange] = []
+        for embed in old where !fresh.contains(where: { $0.range.location == embed.range.location }) {
+            ranges.append(embed.range)
+        }
+        for embed in fresh {
+            guard let was = old.first(where: { $0.range.location == embed.range.location }) else {
+                ranges.append(embed.range)
+                continue
+            }
+            if was.embed != embed.embed {
+                ranges.append(NSUnionRange(was.range, embed.range))
+            } else if was.height != embed.height {
+                ranges.append(NSRange(location: embed.range.location, length: 1))
+            }
+        }
+        return ranges
+    }
+
     /// Looks for embeds again after an edit. As with tables, only appearances, disappearances and height changes need a restyle.
     private func rescanAttachments(caret: Int? = nil) -> [NSRange] {
         let old = context.attachments
@@ -1251,6 +1607,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         return attachmentsDidChange
     }
 
+    /// Whether the list of transclusions changed since this was last asked.
+    func takeNoteEmbedsChange() -> Bool {
+        defer { noteEmbedsDidChange = false }
+        return noteEmbedsDidChange
+    }
+
     /// Attachment media changed size or availability, with no change to the text: their hidden lines take the new heights.
     func refreshAttachmentHeights() {
         var changed: [NSRange] = []
@@ -1258,6 +1620,18 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             let height = attachmentHeight?(span.embed, index) ?? span.height
             guard height != span.height else { continue }
             context.attachments[index].height = height
+            changed.append(NSRange(location: span.range.location, length: 1))
+        }
+        for range in changed { MarkdownStyler.style(storage, in: range, context: context) }
+    }
+
+    /// Transclusion content changed size or availability, with no change to the text.
+    func refreshNoteEmbedHeights() {
+        var changed: [NSRange] = []
+        for (index, span) in context.noteEmbeds.enumerated() {
+            let height = noteEmbedHeight?(span.embed, index) ?? span.height
+            guard height != span.height else { continue }
+            context.noteEmbeds[index].height = height
             changed.append(NSRange(location: span.range.location, length: 1))
         }
         for range in changed { MarkdownStyler.style(storage, in: range, context: context) }
@@ -1279,13 +1653,27 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         MarkdownStyler.style(storage, in: NSRange(location: 0, length: storage.length), context: context)
     }
 
+    /// Heading and callout folds share one merged hidden-range index. Both are presentation-only device state.
+    private func recomputeFoldedRanges() {
+        guard context.hidesMarks else {
+            context.foldedRanges = []
+            return
+        }
+        var ranges = HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections)
+        for span in context.calloutSections where span.isFoldable && context.collapsedCallouts.contains(span.range.location) {
+            if span.bodyRange.length > 0 { ranges.append(span.bodyRange) }
+        }
+        context.foldedRanges = Self.merged(ranges, limit: storage.length)
+    }
+
     /// VoiceOver went on or off.
     func setHidesMarks(_ hides: Bool) {
         guard hides != context.hidesMarks else { return }
         context.hidesMarks = hides
-        context.foldedRanges = hides ? HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections) : []
+        recomputeFoldedRanges()
         if !context.tables.isEmpty { tablesDidChange = true }
         if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
         restyleAll()
     }
 
@@ -1313,9 +1701,10 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         }
         guard restored != context.collapsedHeadings else { return }
         context.collapsedHeadings = restored
-        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: restored, in: context.headingSections)
+        recomputeFoldedRanges()
         if !context.tables.isEmpty { tablesDidChange = true }
         if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
         restyleAll()
     }
 
@@ -1349,11 +1738,12 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         } else {
             context.collapsedHeadings.remove(headingStart)
         }
-        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections)
+        recomputeFoldedRanges()
         let affected = NSUnionRange(section.headingRange, section.bodyRange)
         MarkdownStyler.style(storage, in: affected, context: context)
         if !context.tables.isEmpty { tablesDidChange = true }
         if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
 
         var adjusted: NSRange?
         if willCollapse, section.bodyRange.length > 0, currentSelection.location != NSNotFound {
@@ -1368,14 +1758,48 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         return (true, adjusted)
     }
 
+    /// Toggles one foldable Obsidian callout's visual body. The `+`/`-` byte in source is never changed; folding is
+    /// session-local presentation state, exactly like heading folds.
+    @discardableResult
+    func toggleCalloutFold(at calloutStart: Int, currentSelection: NSRange) -> (toggled: Bool, adjustedSelection: NSRange?) {
+        guard dirty == nil, context.hidesMarks,
+              let span = context.calloutSections.first(where: { $0.range.location == calloutStart }),
+              span.isFoldable else {
+            return (false, nil)
+        }
+        let willCollapse = !context.collapsedCallouts.contains(calloutStart)
+        if willCollapse {
+            context.collapsedCallouts.insert(calloutStart)
+        } else {
+            context.collapsedCallouts.remove(calloutStart)
+        }
+        recomputeFoldedRanges()
+        MarkdownStyler.style(storage, in: span.range, context: context)
+        if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
+
+        var adjusted: NSRange?
+        if willCollapse, span.bodyRange.length > 0, currentSelection.location != NSNotFound {
+            let caretInside = currentSelection.length == 0
+                ? (currentSelection.location >= span.bodyRange.location && currentSelection.location < NSMaxRange(span.bodyRange))
+                : NSIntersectionRange(currentSelection, span.bodyRange).length > 0
+            if caretInside {
+                adjusted = NSRange(location: min(NSMaxRange(span.firstLineRange), storage.length), length: 0)
+            }
+        }
+        return (true, adjusted)
+    }
+
     /// Expands all currently collapsed sections without modifying note bytes.
     @discardableResult
     func expandAllHeadings() -> Bool {
         guard !context.collapsedHeadings.isEmpty else { return false }
         context.collapsedHeadings.removeAll()
-        context.foldedRanges = []
+        recomputeFoldedRanges()
         if !context.tables.isEmpty { tablesDidChange = true }
         if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
         restyleAll()
         return true
     }
@@ -1388,9 +1812,10 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let all = Set(context.headingSections.filter(\.isFoldable).map(\.headingRange.location))
         guard !all.isEmpty, all != context.collapsedHeadings else { return (false, nil) }
         context.collapsedHeadings = all
-        context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: all, in: context.headingSections)
+        recomputeFoldedRanges()
         if !context.tables.isEmpty { tablesDidChange = true }
         if !context.attachments.isEmpty { attachmentsDidChange = true }
+        if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
 
         var adjusted: NSRange?
         if currentSelection.location != NSNotFound {
@@ -1441,6 +1866,26 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         if let revealed = context.revealed { context.revealed = Self.moved(revealed, edited: edited, delta: delta) }
         for i in context.tables.indices { context.tables[i].range = Self.moved(context.tables[i].range, edited: edited, delta: delta) }
         for i in context.attachments.indices { context.attachments[i].range = Self.moved(context.attachments[i].range, edited: edited, delta: delta) }
+        for i in context.noteEmbeds.indices { context.noteEmbeds[i].range = Self.moved(context.noteEmbeds[i].range, edited: edited, delta: delta) }
+        for i in context.calloutSections.indices {
+            context.calloutSections[i].range = Self.moved(context.calloutSections[i].range, edited: edited, delta: delta)
+            context.calloutSections[i].firstLineRange = Self.moved(context.calloutSections[i].firstLineRange, edited: edited, delta: delta)
+            context.calloutSections[i].bodyRange = Self.moved(context.calloutSections[i].bodyRange, edited: edited, delta: delta)
+            context.calloutSections[i].titleSourceRange = Self.moved(context.calloutSections[i].titleSourceRange, edited: edited, delta: delta)
+        }
+        for i in context.mathBlocks.indices {
+            context.mathBlocks[i].range = Self.moved(context.mathBlocks[i].range, edited: edited, delta: delta)
+            context.mathBlocks[i].openingRange = Self.moved(context.mathBlocks[i].openingRange, edited: edited, delta: delta)
+            context.mathBlocks[i].contentRange = Self.moved(context.mathBlocks[i].contentRange, edited: edited, delta: delta)
+            if let closing = context.mathBlocks[i].closingRange {
+                context.mathBlocks[i].closingRange = Self.moved(closing, edited: edited, delta: delta)
+            }
+        }
+        if !context.collapsedCallouts.isEmpty {
+            context.collapsedCallouts = Set(context.collapsedCallouts.map {
+                Self.moved(NSRange(location: $0, length: 1), edited: edited, delta: delta).location
+            }.filter { $0 >= 0 && $0 <= storage.length })
+        }
         dirty = dirty.map { Self.moved($0, edited: edited, delta: delta) }.map { NSUnionRange($0, edited) } ?? edited
     }
 
@@ -1497,6 +1942,26 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             for oldStart in oldFoldableStarts where !newFoldableStarts.contains(oldStart) && oldStart < storage.length {
                 headingChangeRanges.append(NSRange(location: oldStart, length: 1))
             }
+            let newCallouts = CalloutSections.scan(ns, fences: context.fences)
+            let oldCallouts = context.calloutSections
+            let previouslyCollapsedCallouts = context.collapsedCallouts
+            let expandedDefaultCollapsedStarts = Set(oldCallouts.filter { $0.startsCollapsed && !previouslyCollapsedCallouts.contains($0.range.location) }.map(\.range.location))
+            context.calloutSections = newCallouts
+            let validStarts = Set(newCallouts.filter(\.isFoldable).map(\.range.location))
+            context.collapsedCallouts.formIntersection(validStarts)
+            for span in newCallouts where span.startsCollapsed && !expandedDefaultCollapsedStarts.contains(span.range.location) {
+                context.collapsedCallouts.insert(span.range.location)
+            }
+            if oldCallouts != newCallouts {
+                for span in oldCallouts + newCallouts { headingChangeRanges.append(span.range) }
+            }
+            let oldMathBlocks = context.mathBlocks
+            let newMathBlocks = DisplayMathBlocks.scan(ns, fences: context.fences)
+            context.mathBlocks = newMathBlocks
+            // Opening or closing a display block restyles every line between the delimiters, not only the edited one.
+            if oldMathBlocks != newMathBlocks {
+                for block in oldMathBlocks + newMathBlocks { headingChangeRanges.append(block.range) }
+            }
         }
         // Auto-unfold whenever the selection enters a folded body — including when Find-in-Note moves selection while
         // the Find bar owns first responder (`focused == false`).
@@ -1516,20 +1981,40 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
                 }
             }
         }
-        let newFolded = context.hidesMarks ? HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections) : []
-        context.foldedRanges = newFolded
+        // A selection that lands inside a folded callout (for example through Find) unfolds that callout too;
+        // unlike a `-` marker's initial state, this is the user's explicit current position.
+        if context.hidesMarks, !context.collapsedCallouts.isEmpty, selection.location != NSNotFound {
+            let safeSelection = Self.clamped(selection, to: storage.length)
+            for span in context.calloutSections where context.collapsedCallouts.contains(span.range.location) && span.bodyRange.length > 0 {
+                let caretInside = safeSelection.length == 0
+                    ? (safeSelection.location >= span.bodyRange.location && safeSelection.location < NSMaxRange(span.bodyRange))
+                    : NSIntersectionRange(safeSelection, span.bodyRange).length > 0
+                if caretInside {
+                    context.collapsedCallouts.remove(span.range.location)
+                    headingChangeRanges.append(NSUnionRange(span.firstLineRange, span.bodyRange))
+                }
+            }
+        }
+        recomputeFoldedRanges()
+        let newFolded = context.foldedRanges
         if newFolded != oldFolded {
             headingChangeRanges.append(contentsOf: oldFolded)
             headingChangeRanges.append(contentsOf: newFolded)
             if !context.tables.isEmpty { tablesDidChange = true }
             if !context.attachments.isEmpty { attachmentsDidChange = true }
+            if !context.noteEmbeds.isEmpty { noteEmbedsDidChange = true }
         }
         if all {
             context.tables = scannedTables(caret: caret, isTyping: isTyping)
             caretIsOnAnAttachment = caretIsInsideAttachmentEmbed(caret)
             context.attachments = scannedAttachments(caret: caret)
+            caretIsOnANoteEmbed = caretIsInsideNoteEmbed(caret)
+            context.noteEmbeds = scannedNoteEmbeds(caret: caret)
+            context.calloutSections = CalloutSections.scan(ns, fences: context.fences)
+            context.mathBlocks = DisplayMathBlocks.scan(ns, fences: context.fences)
             tablesDidChange = true
             attachmentsDidChange = true
+            noteEmbedsDidChange = true
             return restyleAll()
         }
         var ranges: [NSRange] = edited != nil || isTypingATable ? rescanTables(caret: caret, isTyping: isTyping) : []
@@ -1538,6 +2023,11 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             ranges.append(contentsOf: rescanAttachments(caret: caret))
         }
         caretIsOnAnAttachment = attachmentCaret
+        let noteEmbedCaret = caretIsInsideNoteEmbed(caret)
+        if edited != nil || isTypingATable || noteEmbedCaret != caretIsOnANoteEmbed || noteEmbedCaret {
+            ranges.append(contentsOf: rescanNoteEmbeds(caret: caret))
+        }
+        caretIsOnANoteEmbed = noteEmbedCaret
         ranges.append(contentsOf: headingChangeRanges)
         // One character more: a line ending typed into a line leaves the rest of it on a new line, with its old look.
         if let edited { ranges.append(NSRange(location: edited.location, length: edited.length + 1)) }
@@ -1653,8 +2143,9 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
 
     // MARK: finding a checkbox or link
 
-    /// Hit-tests rendered link text at a point in the text container's coordinates, returning nil in margins or trailing whitespace.
-    func linkMatch(atContainerPoint point: CGPoint) -> MarkdownEdits.LinkMatch? {
+    /// Document UTF-16 offset and active inline format at a point in the text container's coordinates,
+    /// or nil in margins, folded text, code, or trailing whitespace.
+    private func inlineProbe(atContainerPoint point: CGPoint) -> (offset: Int, format: MarkdownEdits.ActiveFormat)? {
         guard let layoutManager, let contentManager = layoutManager.textContentManager else { return nil }
         var found: MarkdownLayoutFragment?
         let docStart = contentManager.documentRange.location
@@ -1685,12 +2176,70 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             return nil
         }
         let docOffset = start + charIndex
-        guard let match = MarkdownEdits.activeFormat(in: storage.string, selection: NSRange(location: docOffset, length: 0), fences: context.fences).link,
-              docOffset >= match.wholeRange.location,
-              docOffset < NSMaxRange(match.wholeRange) else {
+        let format = MarkdownEdits.activeFormat(in: storage.string, selection: NSRange(location: docOffset, length: 0), fences: context.fences)
+        return (docOffset, format)
+    }
+
+    /// Hit-tests rendered link text at a point in the text container's coordinates, returning nil in margins or trailing whitespace.
+    func linkMatch(atContainerPoint point: CGPoint) -> MarkdownEdits.LinkMatch? {
+        guard let probe = inlineProbe(atContainerPoint: point), let match = probe.format.link,
+              probe.offset >= match.wholeRange.location,
+              probe.offset < NSMaxRange(match.wholeRange) else {
             return nil
         }
         return match
+    }
+
+    /// Hit-tests a rendered tag or footnote reference. These are intentionally not editable links, but they use the
+    /// same precise text-layout hit rules.
+    func inlineTapMatch(atContainerPoint point: CGPoint) -> MarkdownEdits.InlineTap? {
+        guard let probe = inlineProbe(atContainerPoint: point), let match = probe.format.inlineTap,
+              probe.offset >= match.wholeRange.location,
+              probe.offset < NSMaxRange(match.wholeRange) else {
+            return nil
+        }
+        return match
+    }
+
+    /// The foldable callout paragraph whose trailing disclosure chevron is at this point in text-container coordinates.
+    func calloutDisclosure(atContainerPoint point: CGPoint) -> Int? {
+        guard context.hidesMarks, !context.calloutSections.isEmpty,
+              let layoutManager, let contentManager = layoutManager.textContentManager else { return nil }
+        var found: MarkdownLayoutFragment?
+        let docStart = contentManager.documentRange.location
+        let first = layoutManager.textViewportLayoutController.viewportRange?.location ?? docStart
+        layoutManager.enumerateTextLayoutFragments(from: first, options: []) { fragment in
+            if fragment.layoutFragmentFrame.minY > point.y { return false }
+            let fragStart = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+            if fragStart != NSNotFound, context.isFolded(fragStart) { return true }
+            if point.y < fragment.layoutFragmentFrame.maxY {
+                found = fragment as? MarkdownLayoutFragment
+                return false
+            }
+            return true
+        }
+        guard let fragment = found else { return nil }
+        let start = contentManager.offset(from: docStart, to: fragment.rangeInElement.location)
+        guard start != NSNotFound, start >= 0, start < storage.length, !context.isFolded(start) else { return nil }
+        var paragraphStart = 0, contentsEnd = 0
+        ns.getParagraphStart(&paragraphStart, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+        guard let hit = context.callout(at: paragraphStart, paragraphEnd: contentsEnd), hit.part == .first,
+              hit.span.isFoldable else { return nil }
+        var units = [UInt16](repeating: 0, count: max(0, contentsEnd - paragraphStart))
+        ns.getCharacters(&units, range: NSRange(location: paragraphStart, length: max(0, contentsEnd - paragraphStart)))
+        let line = MarkdownInline.line(units: units)
+        let rtl = MarkdownStyler.isRightToLeft(units, line: line, role: .none, at: paragraphStart, in: ns)
+        let frame = fragment.layoutFragmentFrame
+        let container = layoutManager.textContainer
+        let padding = container?.lineFragmentPadding ?? 0
+        let containerWidth = container?.size.width ?? frame.maxX
+        let bandMinX = padding - 4
+        let bandMaxX = containerWidth - padding + 4
+        let hotWidth = 42 * context.zoomScale
+        let inX = rtl ? point.x >= bandMinX && point.x <= bandMinX + hotWidth
+                      : point.x <= bandMaxX && point.x >= bandMaxX - hotWidth
+        guard inX, point.y >= frame.minY, point.y <= frame.maxY else { return nil }
+        return paragraphStart
     }
 
     /// The foldable heading paragraph whose disclosure chevron is at this point in text-container coordinates.

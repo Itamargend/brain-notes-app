@@ -34,14 +34,14 @@ public enum PathPolicy {
     /// The inbox is matched by clash key, not bytes: new notes, captures and conflict copies take the spelling
     /// GitHub already has (`PathIndex.respell`), so a repo with `_Inbox/` gets them there, and they must show.
     public static func isVisible(_ path: String) -> Bool {
-        guard !AttachmentPolicy.isAttachment(path), isSyncable(path) else { return false }
+        guard !AttachmentPolicy.isAttachment(path), !FolderPlaceholder.isPlaceholder(path), isSyncable(path) else { return false }
         return hasVisibleFolders(path)
     }
 
     /// A note or attachment that a link inside a note may open. Hidden/trash files can exist in the repository,
     /// but links do not surface them as ordinary content.
     public static func isLinkable(_ path: String) -> Bool {
-        guard isSyncable(path) else { return false }
+        guard !FolderPlaceholder.isPlaceholder(path), isSyncable(path) else { return false }
         return hasVisibleFolders(path)
     }
 

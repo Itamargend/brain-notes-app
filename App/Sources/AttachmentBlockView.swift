@@ -14,6 +14,8 @@ final class AttachmentBlockView: UIView {
     private var path: String?
 
     private let mediaView = UIImageView()
+    private var svgView: SVGWebDisplayView?
+    private var svgData: Data?
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -72,6 +74,21 @@ final class AttachmentBlockView: UIView {
         titleLabel.frame = CGRect(x: 12, y: captionY + 3, width: max(80, bounds.width * 0.55), height: 20)
         subtitleLabel.frame = CGRect(x: bounds.width * 0.58, y: captionY + 5, width: bounds.width * 0.42 - 12, height: 16)
 
+        func showSVG(_ svg: LoadedSVG) {
+            mediaView.image = nil
+            mediaView.isHidden = true
+            iconView.isHidden = true
+            if svgData != svg.data {
+                svgView?.removeFromSuperview()
+                let view = SVGWebDisplayView(data: svg.data)
+                addSubview(view)
+                svgView = view
+                svgData = svg.data
+            }
+            svgView?.frame = mediaRect
+            svgView?.isHidden = false
+        }
+        svgView?.isHidden = true
         activity.stopAnimating()
         switch state.media {
         case .loading:
@@ -91,6 +108,8 @@ final class AttachmentBlockView: UIView {
             iconView.isHidden = true
             mediaView.isHidden = false
             mediaView.image = image.image
+        case let .svg(svg):
+            showSVG(svg)
         case let .pdf(pdf):
             iconView.isHidden = pdf.thumbnail != nil
             mediaView.isHidden = false
@@ -128,6 +147,8 @@ final class AttachmentBlockView: NSView {
     private var state: AttachmentBlockState?
 
     private let mediaView = NSImageView()
+    private var svgView: SVGWebDisplayView?
+    private var svgData: Data?
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
@@ -183,6 +204,21 @@ final class AttachmentBlockView: NSView {
         titleLabel.frame = CGRect(x: 12, y: captionY + 3, width: max(80, bounds.width * 0.55), height: 20)
         subtitleLabel.frame = CGRect(x: bounds.width * 0.58, y: captionY + 5, width: bounds.width * 0.42 - 12, height: 16)
 
+        func showSVG(_ svg: LoadedSVG) {
+            mediaView.image = nil
+            mediaView.isHidden = true
+            iconView.isHidden = true
+            if svgData != svg.data {
+                svgView?.removeFromSuperview()
+                let view = SVGWebDisplayView(data: svg.data)
+                addSubview(view)
+                svgView = view
+                svgData = svg.data
+            }
+            svgView?.frame = mediaRect
+            svgView?.isHidden = false
+        }
+        svgView?.isHidden = true
         switch state.media {
         case .loading:
             mediaView.image = nil
@@ -198,6 +234,8 @@ final class AttachmentBlockView: NSView {
             mediaView.isHidden = false
             iconView.isHidden = true
             mediaView.image = image.image
+        case let .svg(svg):
+            showSVG(svg)
         case let .pdf(pdf):
             mediaView.isHidden = false
             mediaView.image = pdf.thumbnail

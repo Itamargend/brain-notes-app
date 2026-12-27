@@ -23,6 +23,13 @@ final class LoadedImage {
     }
 }
 
+/// SVG bytes plus intrinsic dimensions. Rendering itself is delegated to a locked-down WebKit view because neither
+/// ImageIO nor `UIImage`/`NSImage` is a dependable cross-platform SVG decoder.
+struct LoadedSVG: Sendable {
+    var data: Data
+    var pixelSize: CGSize
+}
+
 /// A PDF ready for the full viewer, plus the first-page thumbnail shown inline.
 final class LoadedPDF {
     let document: PDFDocument
@@ -43,11 +50,12 @@ enum AttachmentMediaState {
     case missing
     case unsupported
     case image(LoadedImage)
+    case svg(LoadedSVG)
     case pdf(LoadedPDF)
 
     var isReady: Bool {
         switch self {
-        case .image, .pdf: true
+        case .image, .svg, .pdf: true
         default: false
         }
     }
@@ -97,6 +105,65 @@ enum AttachmentMediaDecoder {
         #else
         return LoadedImage(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), pixelSize: decoded.pixelSize)
         #endif
+    }
+
+    /// Intrinsic SVG dimensions from width/height or viewBox, defaulting to the SVG spec's 300×150 viewport.
+    static func makeSVG(data: Data) -> LoadedSVG? {
+        guard !data.isEmpty, data.count <= AttachmentPolicy.maxBytes else { return nil }
+        guard let text = String(data: Data(data.prefix(8192)), encoding: .utf8) ?? String(data: Data(data.prefix(8192)), encoding: .utf16) else { return nil }
+        guard let svgStart = text.range(of: "<svg", options: [.caseInsensitive]) else { return nil }
+        let tail = text[svgStart.lowerBound...]
+        guard let close = tail.firstIndex(of: ">") else { return nil }
+        let tag = String(tail[..<close])
+        func attribute(_ name: String) -> String? {
+            var searchStart = tag.startIndex
+            while let found = tag.range(of: name, options: [.caseInsensitive], range: searchStart..<tag.endIndex) {
+                if found.lowerBound > tag.startIndex {
+                    let before = tag[tag.index(before: found.lowerBound)]
+                    guard before == " " || before == "\t" || before == "\n" || before == "\r" else {
+                        searchStart = found.upperBound
+                        continue
+                    }
+                }
+                var cursor = found.upperBound
+                while cursor < tag.endIndex, tag[cursor].isWhitespace { cursor = tag.index(after: cursor) }
+                guard cursor < tag.endIndex, tag[cursor] == "=" else {
+                    searchStart = found.upperBound
+                    continue
+                }
+                cursor = tag.index(after: cursor)
+                while cursor < tag.endIndex, tag[cursor].isWhitespace { cursor = tag.index(after: cursor) }
+                guard cursor < tag.endIndex, tag[cursor] == "\"" || tag[cursor] == "'" else {
+                    searchStart = found.upperBound
+                    continue
+                }
+                let quote = tag[cursor]
+                let valueStart = tag.index(after: cursor)
+                guard let valueEnd = tag[valueStart...].firstIndex(of: quote) else { return nil }
+                return String(tag[valueStart..<valueEnd])
+            }
+            return nil
+        }
+        func number(_ raw: String?) -> CGFloat? {
+            guard let raw else { return nil }
+            // Percentages are relative to a viewport the file does not know yet; they are not intrinsic pixels.
+            if raw.contains("%") { return nil }
+            let prefix = raw.trimmingCharacters(in: .whitespaces).prefix { c in
+                c.isNumber || c == "." || c == "-" || c == "+"
+            }
+            guard !prefix.isEmpty, let value = Double(prefix), value > 0, value.isFinite else { return nil }
+            return CGFloat(value)
+        }
+        var size: CGSize?
+        if let width = number(attribute("width")), let height = number(attribute("height")) {
+            size = CGSize(width: width, height: height)
+        } else if let viewBox = attribute("viewBox") {
+            let parts = viewBox.split { $0 == " " || $0 == "," || $0 == "\t" }.compactMap { Double($0) }
+            if parts.count == 4, parts[2] > 0, parts[3] > 0 {
+                size = CGSize(width: parts[2], height: parts[3])
+            }
+        }
+        return LoadedSVG(data: data, pixelSize: size ?? CGSize(width: 300, height: 150))
     }
 
     static func makePDF(data: Data) -> LoadedPDF? {
@@ -196,6 +263,7 @@ final class AttachmentMediaCache {
             if kind == .image, let data {
                 imagePayload = AttachmentMediaDecoder.decodeImage(data: data)
             }
+            let svgPayload = kind == .svg ? data.flatMap(AttachmentMediaDecoder.makeSVG) : nil
             await MainActor.run {
                 guard let self else { return }
                 guard self.entries[path]?.mediaSignature == mediaSignature else { return }
@@ -218,6 +286,8 @@ final class AttachmentMediaCache {
                     } else {
                         state = .unsupported
                     }
+                case .svg:
+                    state = svgPayload.map(AttachmentMediaState.svg) ?? .unsupported
                 case .pdf:
                     state = AttachmentMediaDecoder.makePDF(data: data).map(AttachmentMediaState.pdf) ?? .unsupported
                 }

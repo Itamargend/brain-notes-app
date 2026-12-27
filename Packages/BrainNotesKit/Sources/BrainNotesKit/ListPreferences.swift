@@ -25,7 +25,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var hideWhenInactive: Bool
     /// Opt-in on-device Apple Spotlight indexing (`CoreSpotlight`, OFF by default; wiped on Sign Out / Repo Switch).
     public var spotlightIndexingEnabled: Bool
-    /// Automatically move ticked checklist items (`- [x]`) to the bottom of their list (ON by default, matching Apple Notes).
+    /// Automatically move ticked checklist items (`- [x]`) to the bottom of their list (OFF by default, matching Obsidian vault expectations).
     public var autoSortCheckedTasks: Bool
     /// Home screen: the macOS sidebar's ungrouped `Folders` section collapsed (OFF by default).
     public var homeFoldersCollapsed: Bool
@@ -44,7 +44,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         pinnedCollapsed: Bool = false,
         hideWhenInactive: Bool = false,
         spotlightIndexingEnabled: Bool = false,
-        autoSortCheckedTasks: Bool = true,
+        autoSortCheckedTasks: Bool = false,
         homeFoldersCollapsed: Bool = false,
         collapsedHomeSections: [String] = [],
         homeSectionOrder: [String] = [],
@@ -73,7 +73,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         pinnedCollapsed = try c.decodeIfPresent(Bool.self, forKey: .pinnedCollapsed) ?? false
         hideWhenInactive = try c.decodeIfPresent(Bool.self, forKey: .hideWhenInactive) ?? false
         spotlightIndexingEnabled = try c.decodeIfPresent(Bool.self, forKey: .spotlightIndexingEnabled) ?? false
-        autoSortCheckedTasks = try c.decodeIfPresent(Bool.self, forKey: .autoSortCheckedTasks) ?? true
+        autoSortCheckedTasks = try c.decodeIfPresent(Bool.self, forKey: .autoSortCheckedTasks) ?? false
         homeFoldersCollapsed = try c.decodeIfPresent(Bool.self, forKey: .homeFoldersCollapsed) ?? false
         collapsedHomeSections = try c.decodeIfPresent([String].self, forKey: .collapsedHomeSections) ?? []
         homeSectionOrder = try c.decodeIfPresent([String].self, forKey: .homeSectionOrder) ?? []
