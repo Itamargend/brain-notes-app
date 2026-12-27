@@ -22,8 +22,9 @@ public func foldKey(_ path: String) -> String {
     return nfc(caseFold(nfd(path)))
 }
 
-/// The path policy (spec 6.4), checked in the reference's order. `content` is checked for size only.
-public func checkPath(_ path: String, content: String? = nil) -> PathBlock? {
+/// The path checks every repository file shares, without the Markdown-only rule or a size limit.
+/// `checkPath` adds those two for notes; binary attachments use this directly with their own type and size rules.
+public func checkPortablePath(_ path: String) -> PathBlock? {
     if path.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F }) { return .controlChar }
     // Default_Ignorable_Code_Point (ZWSP, ZWJ, ZWNJ, BOM, soft hyphen, bidi marks, variation selectors, ...):
     // invisible in a file name, and APFS keeps them, so "a\u{200B}b.md" and "ab.md" look the same but are two files.
@@ -35,6 +36,12 @@ public func checkPath(_ path: String, content: String? = nil) -> PathBlock? {
         let f = foldKey(seg)
         return exactEqual(f, "private") || exactEqual(f, "_capture")
     }) { return .blockedFolder }
+    return nil
+}
+
+/// The path policy (spec 6.4), checked in the reference's order. `content` is checked for size only.
+public func checkPath(_ path: String, content: String? = nil) -> PathBlock? {
+    if let block = checkPortablePath(path) { return block }
     // `path.toLowerCase().endsWith(".md")`, on code units (Swift's hasSuffix compares Characters).
     let lower = jsLowercase(path)
     let isMarkdown = withUTF8Bytes(lower) { (b) -> Bool in
@@ -117,16 +124,35 @@ public struct PathIndex: Sendable {
     }
 }
 
-/// Add -2, -3, ... before ".md" until the path is free (by clash key).
-public func freePath(_ path: String, _ index: PathIndex) -> String {
+/// Add -2, -3, ... before the file extension until the path is free (by clash key).
+/// Paths without an extension get the number at the end. `.md` behaves exactly as `freePath` always has.
+public func freeFilePath(_ path: String, _ index: PathIndex) -> String {
     if !index.takenByAny(path) { return path }
-    let stem = dropMarkdownExtension(path)
+    let bytes = Array(path.utf8)
+    let slash = bytes.lastIndex(of: 0x2F)
+    let searchStart = slash.map { bytes.index(after: $0) } ?? bytes.startIndex
+    var dot: Int?
+    if let found = bytes[searchStart...].lastIndex(of: 0x2E), found > searchStart { dot = found }
+    let stem: String
+    let ext: String
+    if let dot {
+        stem = String(decoding: bytes[..<dot], as: UTF8.self)
+        ext = String(decoding: bytes[dot...], as: UTF8.self)
+    } else {
+        stem = path
+        ext = ""
+    }
     var n = 2
     while true {
-        let p = "\(stem)-\(n).md"
+        let p = "\(stem)-\(n)\(ext)"
         if !index.takenByAny(p) { return p }
         n += 1
     }
+}
+
+/// Add -2, -3, ... before ".md" until the path is free (by clash key).
+public func freePath(_ path: String, _ index: PathIndex) -> String {
+    freeFilePath(path, index)
 }
 
 private func endsWithSlash(_ s: String) -> Bool { s.utf8.last == 0x2F }

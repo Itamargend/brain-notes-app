@@ -146,7 +146,7 @@ func gzipBomb(repeats: Int) -> Data {
             ("empty.md", Data()),
             ("exact.md", Data(repeating: 0x62, count: 512)),
             ("one-over.md", Data(repeating: 0x63, count: 513)),
-            ("assets/photo.png", Data(repeating: 0x89, count: 3000)),
+            ("assets/photo.bin", Data(repeating: 0x89, count: 3000)),
         ]
         let tar = [UInt8](TarWriter.archive(files, rootDir: "r"))
         let whole = try TarReader.files(in: Data(tar))
@@ -181,7 +181,7 @@ func gzipBomb(repeats: Int) -> Data {
             ("עברית/רעיון.md", Data("טקסט\n".utf8)),
             (String(repeating: "long/", count: 30) + "a.md", Data(repeating: 0x61, count: 2000)),
             ("empty.md", Data()),
-            ("assets/photo.png", Data(repeating: 0x89, count: 300_000)),
+            ("assets/photo.bin", Data(repeating: 0x89, count: 300_000)),
         ]
         let gz = try Gzip.compress(TarWriter.archive(files, rootDir: "Itamargend-brain-abc1234"))
         let all = try TarReader.files(inGzip: gz, limits: .standard, keep: { _ in true })
@@ -192,7 +192,7 @@ func gzipBomb(repeats: Int) -> Data {
         }
         let notes = try TarReader.files(inGzip: gz, limits: .standard, keep: { $0.hasSuffix(".md") })
         #expect(notes.count == 4)
-        #expect(!notes.contains { $0.path == "assets/photo.png" }, "read past, not kept")
+        #expect(!notes.contains { $0.path == "assets/photo.bin" }, "read past, not kept")
     }
 }
 
@@ -501,7 +501,7 @@ func gzipBomb(repeats: Int) -> Data {
             ("עברית/רעיון.md", Data("טקסט\n".utf8)),
             (String(repeating: "long/", count: 30) + "a.md", Data(repeating: 0x61, count: 2000)),
             ("empty.md", Data()),
-            ("assets/photo.png", Data(repeating: 0x89, count: 3000)),
+            ("assets/photo.bin", Data(repeating: 0x89, count: 3000)),
         ]
         let gz = try Gzip.compress(TarWriter.archive(files, rootDir: "Itamargend-brain-abc1234"))
         let keep: (String) -> Bool = { $0.hasSuffix(".md") }

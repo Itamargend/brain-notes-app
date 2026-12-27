@@ -60,6 +60,23 @@ public actor FakeGitHub: GitHubClient {
         landed = [c.sha]
     }
 
+    /// A fixture with true binary blobs, for image/PDF attachment sync tests.
+    public init(binaryFiles files: [(path: String, data: Data)], date: Date = Date(timeIntervalSince1970: 1_790_000_000)) {
+        clock = date
+        var tree: [PathKey: String] = [:]
+        for f in files {
+            let sha = GitBlob.sha(f.data)
+            blobs[sha] = f.data
+            tree[PathKey(f.path)] = sha
+        }
+        let treeSha = Self.hash(tree)
+        trees[treeSha] = tree
+        let c = Self.makeCommit(tree: treeSha, parents: [], message: "Initial commit", date: isoTime(date), author: "fixture")
+        commits[c.sha] = c
+        head = c.sha
+        landed = [c.sha]
+    }
+
     /// Creates an uninitialized 0-commit repository (like a brand-new GitHub repository created without a README).
     public init(empty: Bool, isPrivate: Bool = true, date: Date = Date(timeIntervalSince1970: 1_790_000_000)) {
         clock = date
@@ -154,6 +171,36 @@ public actor FakeGitHub: GitHubClient {
         head = c.sha
         landed.append(c.sha)
         return c.sha
+    }
+
+    /// A direct binary commit by someone else (the web UI, Obsidian on another machine). `nil` deletes a path.
+    @discardableResult
+    public func commitRemoteBinary(_ changes: [(path: String, data: Data?)], message: String = "bot: update", date: Date? = nil) -> String {
+        var tree = head.isEmpty ? [:] : (trees[commits[head]!.tree] ?? [:])
+        for c in changes {
+            if let data = c.data {
+                let sha = GitBlob.sha(data)
+                blobs[sha] = data
+                tree[PathKey(c.path)] = sha
+            } else {
+                tree[PathKey(c.path)] = nil
+            }
+        }
+        let treeSha = Self.hash(tree)
+        trees[treeSha] = tree
+        clock = (date ?? clock.addingTimeInterval(60))
+        let parents = head.isEmpty ? [] : [head]
+        let c = Self.makeCommit(tree: treeSha, parents: parents, message: message, date: isoTime(clock), author: "bot")
+        commits[c.sha] = c
+        head = c.sha
+        landed.append(c.sha)
+        return c.sha
+    }
+
+    /// The exact bytes at a path on `main`, or nil.
+    public func data(_ path: String) -> Data? {
+        guard let c = commits[head], let tree = trees[c.tree], let sha = tree[PathKey(path)] else { return nil }
+        return blobs[sha]
     }
 
     /// Main rewritten: a new root commit with these files replaces history.
@@ -321,6 +368,7 @@ public actor FakeGitHub: GitHubClient {
         guard var t = trees[baseTree] else { throw GitHubError.notFound }
         for w in writes where refusedPaths.contains(PathKey(w.path)) {
             if case .content = w.change { throw GitHubError.unprocessable("refused: \(w.path)") }
+            if case .data = w.change { throw GitHubError.unprocessable("refused: \(w.path)") }
         }
         for w in writes {
             switch w.change {
@@ -328,6 +376,13 @@ public actor FakeGitHub: GitHubClient {
                 let data = Data(text.utf8)
                 let sha = GitBlob.sha(data)
                 blobs[sha] = data
+                t[PathKey(w.path)] = sha
+            case let .data(data):
+                let sha = GitBlob.sha(data)
+                blobs[sha] = data
+                t[PathKey(w.path)] = sha
+            case let .blob(sha):
+                guard blobs[sha] != nil else { throw GitHubError.unprocessable("missing blob") }
                 t[PathKey(w.path)] = sha
             case .delete:
                 // Spike S1: a delete of a path missing from the base tree fails the whole tree.
@@ -383,7 +438,7 @@ public actor FakeGitHub: GitHubClient {
             tree = curTree
             parents = [head]
         }
-        let data = Data(file.content.utf8)
+        let data = file.bytes
         let blobSha = GitBlob.sha(data)
         blobs[blobSha] = data
         tree[PathKey(file.path)] = blobSha

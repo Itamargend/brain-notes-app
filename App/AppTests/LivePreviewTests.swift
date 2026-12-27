@@ -22,13 +22,13 @@ final class LivePreviewTests: XCTestCase {
     }
 
     /// The real representable in a window, with the note open, as `NoteScreen` makes it.
-    private func editor(_ text: String, size: NSSize = NSSize(width: 460, height: 640), dark: Bool = false, focused: Bool = true) async throws -> EditorTextView {
+    private func editor(_ text: String, size: NSSize = NSSize(width: 460, height: 640), dark: Bool = false, focused: Bool = true, noteStore: NoteStore? = nil, notePath: String? = nil) async throws -> EditorTextView {
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         // No open/close animation: see `ScreenWalkTests.makeWindow` (each one could strand a GCD thread).
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.contentView = NSHostingView(rootView: MarkdownTextView(text: text, externalRevision: 0, onEdit: { [weak self] in self?.edits.append($0) }))
+        window.contentView = NSHostingView(rootView: MarkdownTextView(text: text, externalRevision: 0, noteStore: noteStore, notePath: notePath, onEdit: { [weak self] in self?.edits.append($0) }))
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(120))
         let view = try XCTUnwrap(find(window.contentView))
@@ -46,6 +46,31 @@ final class LivePreviewTests: XCTestCase {
             if let found = find(sub) { return found }
         }
         return nil
+    }
+
+    private func findAttachmentBlock(_ view: NSView?) -> AttachmentBlockView? {
+        guard let view else { return nil }
+        if let found = view as? AttachmentBlockView { return found }
+        for sub in view.subviews {
+            if let found = findAttachmentBlock(sub) { return found }
+        }
+        return nil
+    }
+
+    private func pngData(width: Int, height: Int) throws -> Data {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
 
     private func bitmap() throws -> NSBitmapImageRep {
@@ -129,6 +154,70 @@ final class LivePreviewTests: XCTestCase {
     The end.
 
     """
+
+    // MARK: attachments
+
+    func testAStandaloneAttachmentEmbedHidesItsSourceButKeepsTheBytes() async throws {
+        let text = "before\n\n![[attachments/scan.png]]\n\nafter\n"
+        let view = try await editor(text, focused: false)
+        assertBytes(view, text)
+        XCTAssertTrue(try hidden(view).joined().contains("![[attachments/scan.png]]"), "the embed's source line is the native block's anchor")
+        let location = range(of: "![[attachments/scan.png]]", in: view).location
+        let attributes = try storage(view).attributes(at: location, effectiveRange: nil)
+        XCTAssertEqual(attributes[.foregroundColor] as? NSColor, NSColor.clear)
+        XCTAssertEqual(attributes[.bnHiddenMark] as? Bool, true)
+        let paragraph = try XCTUnwrap(attributes[.paragraphStyle] as? NSParagraphStyle)
+        XCTAssertGreaterThan(paragraph.minimumLineHeight, 40, "the hidden line reserves room for media")
+    }
+
+    func testTheCaretOnAnEmbedRevealsItsMarkdownAndLeavingHidesItAgain() async throws {
+        let text = "before\n\n![[attachments/scan.png|240]]\n\nafter\n"
+        let view = try await editor(text)
+        XCTAssertTrue(try hidden(view).joined().contains("![[attachments/scan.png|240]]"))
+
+        try await caret(view, at: "scan.png", offset: 2)
+        assertBytes(view, text)
+        XCTAssertFalse(try hidden(view).joined().contains("![[attachments/scan.png|240]]"), "the line under the caret stays editable Markdown")
+
+        try await caret(view, at: "after")
+        XCTAssertTrue(try hidden(view).joined().contains("![[attachments/scan.png|240]]"), "leaving the line restores the native block")
+    }
+
+    func testALargeImageKeepsItsFileDimensionsWhileDecodingABoundedThumbnail() throws {
+        let png = try pngData(width: 2400, height: 1200)
+        let loaded = try XCTUnwrap(AttachmentMediaDecoder.makeImage(data: png))
+        XCTAssertEqual(loaded.pixelSize, CGSize(width: 2400, height: 1200), "the caption and aspect ratio describe the file, not its thumbnail")
+        XCTAssertLessThanOrEqual(max(loaded.image.size.width, loaded.image.size.height), 1800, "the bitmap itself stays bounded")
+    }
+
+    func testAnImageAttachmentRendersAsANativeBlockWithItsRealDimensions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bn-attachment-view-\(UUID().uuidString)", isDirectory: true)
+        let store = try NoteStore(root: dir, deviceLabel: "test")
+        defer {
+            store.close()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let outcome = try store.importAttachment(data: pngData(width: 2400, height: 1200), suggestedName: "scan.png")
+        guard case let .imported(path) = outcome else {
+            XCTFail("image import was skipped: \(outcome)")
+            return
+        }
+        let text = "# Attachment\n\n![[\(path)]]\n"
+        _ = try await editor(text, focused: false, noteStore: store, notePath: "note.md")
+        try await Task.sleep(for: .milliseconds(500))
+        let block = try XCTUnwrap(findAttachmentBlock(window.contentView), "the embed has a native block over its hidden Markdown")
+        XCTAssertEqual(block.accessibilityLabel(), "Image attachment scan.png")
+        // Number grouping follows the locale of whoever runs this (2.400 on a German Mac, 2,400 on an
+        // American one): the same interpolation the view uses is the only locale-proof expectation.
+        XCTAssertEqual(block.accessibilityValue() as? String, String(localized: "\(2400) × \(1200)"))
+    }
+
+    func testAnAttachmentEmbedInsideACodeFenceStaysVisibleSource() async throws {
+        let text = "```\n![[attachments/scan.png]]\n```\n"
+        let view = try await editor(text, focused: false)
+        assertBytes(view, text)
+        XCTAssertFalse(try hidden(view).joined().contains("![[attachments/scan.png]]"), "fenced text is documentation, not an embed")
+    }
 
     // MARK: what is hidden
 

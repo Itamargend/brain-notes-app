@@ -145,19 +145,30 @@ public final class NoteMover: Sendable {
         return MoveResult(folder: plan.folder, outcome: .noCommit)
     }
 
+    /// The exact bytes a moved file carries. Markdown still writes inline; attachments reuse the blob already in the repository.
+    private enum MovedBytes {
+        case text(String)
+        case data(Data)
+    }
+
     // MARK: commit
 
     /// One commit for the whole plan, made and landed as the engine makes and lands a push.
     private func commit(_ plan: MovePlan, adding added: [String], subject: String, state: RemoteState) async throws -> MoveResult {
         // The bytes for each new path: the same blob as the old path, checked before anything is sent.
-        var texts: [String] = []
-        for item in plan.items { texts.append(try await text(of: item)) }
+        var contents: [MovedBytes] = []
+        for item in plan.items { contents.append(try await bytes(of: item)) }
         let addedTexts = added.map { (path: $0, text: FolderPlaceholder.text) }
 
         var writes: [TreeWrite] = []
-        for (item, text) in zip(plan.items, texts) {
+        for (item, content) in zip(plan.items, contents) {
             writes.append(TreeWrite(path: item.from, change: .delete))
-            writes.append(TreeWrite(path: item.to, change: .content(text)))
+            let change: TreeWrite.Change
+            switch content {
+            case let .text(text): change = .content(text)
+            case .data: change = .blob(sha: item.sha)
+            }
+            writes.append(TreeWrite(path: item.to, change: change))
         }
         for a in addedTexts { writes.append(TreeWrite(path: a.path, change: .content(a.text))) }
         let files = plan.items.map { MoveResult.Move(from: $0.from, to: $0.to) }
@@ -173,7 +184,14 @@ public final class NoteMover: Sendable {
                                                                 authorName: config.authorName, authorEmail: config.authorEmail))
 
         // The engine's record, so its next run can finish this commit if the answer below never arrives.
-        var landingWrites = zip(plan.items, texts).map { SyncEngine.LandingPlan.Write(path: $0.to, content: $1, sha: $0.sha) }
+        var landingWrites = zip(plan.items, contents).map { item, content -> SyncEngine.LandingPlan.Write in
+            switch content {
+            case let .text(text):
+                return SyncEngine.LandingPlan.Write(path: item.to, content: text, sha: item.sha)
+            case let .data(data):
+                return SyncEngine.LandingPlan.Write(path: item.to, content: "", contentData: data, sha: item.sha)
+            }
+        }
         landingWrites += addedTexts.map { SyncEngine.LandingPlan.Write(path: $0.path, content: $0.text, sha: GitBlob.sha($0.text)) }
         let landing = SyncEngine.LandingPlan(commit: commitSha, parent: state.head, date: date, isCommit: true,
                                              writes: landingWrites, deletes: plan.items.map(\.from), effects: [], attention: [],
@@ -200,7 +218,7 @@ public final class NoteMover: Sendable {
             }
         }
 
-        try land(plan, texts: texts, added: addedTexts, commit: commitSha)
+        try land(plan, contents: contents, added: addedTexts, commit: commitSha)
         try? pins?.notesMoved(files)
         return MoveResult(files: files, folder: plan.folder, added: added, outcome: .landed(commit: commitSha))
     }
@@ -220,19 +238,22 @@ public final class NoteMover: Sendable {
         }
     }
 
-    /// The exact text of the old path. From the disk when its bytes match GitHub's blob, else from GitHub.
-    private func text(of item: MovePlan.Item) async throws -> String {
+    /// The exact bytes of the old path. From the disk when they match GitHub's blob, else from GitHub.
+    private func bytes(of item: MovePlan.Item) async throws -> MovedBytes {
+        let isAttachment = AttachmentPolicy.isAttachment(item.from)
         if store.journal.file(item.from)?.local == true, let data = try store.files.readData(item.from),
            sameBytes(GitBlob.sha(data), item.sha) {
+            if isAttachment { return .data(data) }
             guard let text = decodeNote(data) else { throw MoveProblem.notText(item.from) }
-            return text
+            return .text(text)
         }
         let data = try await client.blob(item.sha)
         // The HTTP client stops at this size already; any other client is held to it here.
         guard data.count <= config.limits.maxEntryBytes else { throw RepoTooLarge(.entry, max: config.limits.maxEntryBytes) }
         guard sameBytes(GitBlob.sha(data), item.sha) else { throw GitHubError.badResponse("blob hash") }
+        if isAttachment { return .data(data) }
         guard let text = decodeNote(data), sameBytes(GitBlob.sha(text), item.sha) else { throw MoveProblem.notText(item.from) }
-        return text
+        return .text(text)
     }
 
     // MARK: landing
@@ -240,13 +261,13 @@ public final class NoteMover: Sendable {
     /// The commit is on main: the device catches up in one journal transaction. Each file moves on disk with its row
     /// and blob sha, the base moves to the commit, and the landing record goes. If this throws, the record is still
     /// there and the engine's next run lands the commit with its own code.
-    private func land(_ plan: MovePlan, texts: [String], added: [(path: String, text: String)], commit: String) throws {
+    private func land(_ plan: MovePlan, contents: [MovedBytes], added: [(path: String, text: String)], commit: String) throws {
         let previousBase = store.journal.baseCommit
         let files = store.files
         let stamp = isoTime(store.now())
         var written: [String] = []
         try store.journal.transaction { db in
-            for (item, text) in zip(plan.items, texts) {
+            for (item, content) in zip(plan.items, contents) {
                 let old = try Journal.file(db, item.from)
                 let local: Bool
                 if old?.local == true, files.exists(item.from) {
@@ -255,7 +276,12 @@ public final class NoteMover: Sendable {
                     try files.remove(item.from)
                     local = true
                 } else {
-                    local = try files.writeIfPossible(item.to, Data(text.utf8))
+                    let bytes: Data
+                    switch content {
+                    case let .text(text): bytes = Data(text.utf8)
+                    case let .data(data): bytes = data
+                    }
+                    local = try files.writeIfPossible(item.to, bytes)
                 }
                 try Journal.removeFile(db, item.from)
                 let st = local ? files.stat(item.to) : nil

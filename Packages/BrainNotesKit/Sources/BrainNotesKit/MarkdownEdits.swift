@@ -958,6 +958,43 @@ public enum MarkdownEdits {
         )
     }
 
+    /// Inserts one standalone Obsidian attachment embed (`![[image.png]]`) as its own block. Blank lines are added
+    /// around it when needed so it never becomes part of running text; the caret lands on the empty line after it.
+    public static func insertAttachmentEmbed(_ target: String, in text: String, selection: NSRange) -> Edit {
+        let ns = text as NSString
+        let selection = clamped(selection, in: ns)
+        let ending = lineEnding(in: text, at: selection.location)
+        var block = AttachmentMarkdown.embedSyntax(target: target)
+        let leadingBreaks = min(2, lineBreakSequencesEnding(at: selection.location, in: ns))
+        let missingLeadingBreaks = max(0, 2 - leadingBreaks)
+        if selection.location > 0, missingLeadingBreaks > 0 {
+            block = String(repeating: ending, count: missingLeadingBreaks) + block
+        }
+        var caretOffset = (block as NSString).length + (ending as NSString).length
+        block += ending
+        let end = NSMaxRange(selection)
+        if end < ns.length, ns.character(at: end) != 0x0A, ns.character(at: end) != 0x0D { block += ending }
+        return Edit(
+            range: selection,
+            replacement: block,
+            selection: NSRange(location: selection.location + caretOffset, length: 0)
+        )
+    }
+
+    /// Consecutive line-break sequences immediately before `location`; CRLF is one sequence, not two.
+    private static func lineBreakSequencesEnding(at location: Int, in ns: NSString) -> Int {
+        var at = min(location, ns.length)
+        var count = 0
+        while at > 0 {
+            let previous = ns.character(at: at - 1)
+            guard previous == 0x0A || previous == 0x0D else { break }
+            count += 1
+            at -= 1
+            if previous == 0x0A, at > 0, ns.character(at: at - 1) == 0x0D { at -= 1 }
+        }
+        return count
+    }
+
     /// A tap on a checkbox: one byte, the character between the brackets. Nil if the paragraph at `location` is no task.
     /// The selection stays where it is.
     public static func toggleTick(in text: String, paragraphAt location: Int, selection: NSRange) -> Edit? {

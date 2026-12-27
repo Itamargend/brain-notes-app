@@ -17,6 +17,7 @@ final class EditorBridge {
     var selectedHighlightColor: HighlightColor = .mint
     var showFormatPopover = false
     var linkDraft: LinkDraft?
+    var showAttachmentPicker = false
     var isKeyboardActive = false
     var restoreKeyboardAfterSheet = false
     var isTableCellFocused = false
@@ -30,6 +31,7 @@ final class EditorBridge {
     @ObservationIgnored var applyHighlight: ((HighlightColor, Bool) -> Void)?
     @ObservationIgnored var applyLink: ((String, String, Bool, NSRange?) -> Void)?
     @ObservationIgnored var removeLink: ((NSRange) -> Void)?
+    @ObservationIgnored var insertAttachment: ((String) -> Void)?
     @ObservationIgnored var dismissKeyboard: (() -> Void)?
     @ObservationIgnored var restoreKeyboardIfNeeded: (() -> Void)?
     @ObservationIgnored var onOpenLinkDestination: ((MarkdownEdits.LinkMatch) -> Void)?
@@ -46,6 +48,13 @@ final class EditorBridge {
     @ObservationIgnored var focusEditorAndApply: ((EditorAction?) -> Void)?
     @ObservationIgnored var onEditorFocused: (() -> Void)?
     @ObservationIgnored var onUndoStateChanged: (() -> Void)?
+
+    func presentAttachmentPicker() {
+        restoreKeyboardAfterSheet = isKeyboardActive
+        showFormatPopover = false
+        dismissKeyboard?()
+        showAttachmentPicker = true
+    }
 
     func presentLinkEditor(for match: MarkdownEdits.LinkMatch? = nil) {
         let target = match ?? activeFormat.link
@@ -1384,7 +1393,12 @@ final class EditorKeyboardBar: UIView {
             coordinator.openFormatPopover(from: textView)
         }, for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [formatButton])
+        let attachmentButton = button(symbol: "paperclip", label: String(localized: "Insert Attachment"), identifier: "editor.bar.attachment")
+        attachmentButton.addAction(UIAction { [weak coordinator] _ in
+            coordinator?.bridge?.presentAttachmentPicker()
+        }, for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [formatButton, attachmentButton])
         for action in EditorBar.phoneStrip {
             let b = button(symbol: action.symbol, label: action.label, identifier: "editor.bar.\(action.rawValue)")
             b.addAction(press(action), for: .touchUpInside)
@@ -1882,7 +1896,7 @@ struct FormatCommands: Commands {
     }
 }
 
-/// Streamlined Apple Notes actions in a `ToolbarItemGroup`: `[ Aa | Checklist | Table | Link ]`.
+/// Streamlined Apple Notes actions in a `ToolbarItemGroup`: `[ Aa | Checklist | Table | Attachment | Link ]`.
 struct EditorToolbarButtons: View {
     @Bindable var bridge: EditorBridge
     var perform: (EditorAction) -> Void = { EditorActionSender.send($0) }
@@ -1910,6 +1924,14 @@ struct EditorToolbarButtons: View {
         }
         .help(EditorAction.table.label)
         .accessibilityIdentifier("editor.toolbar.table")
+
+        Button {
+            bridge.presentAttachmentPicker()
+        } label: {
+            Label("Insert Attachment", systemImage: "paperclip")
+        }
+        .help("Insert Attachment")
+        .accessibilityIdentifier("editor.toolbar.attachment")
 
         Button {
             bridge.presentLinkEditor()

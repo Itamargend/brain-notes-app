@@ -271,6 +271,12 @@ struct MarkdownTextView: UIViewRepresentable {
     /// never a fixture of the bar. A tap opens Note Info.
     var timestamp: String? = nil
     var onTimestampTap: (() -> Void)? = nil
+    /// The vault backing image/PDF embeds. Nil leaves them as missing placeholders (previews and tests included).
+    var noteStore: NoteStore? = nil
+    var notePath: String? = nil
+    /// Bumped when sync changes files while this note is open, so media can be decoded again.
+    var attachmentRevision: Int = 0
+    var onOpenAttachment: ((String) -> Void)? = nil
     let onEdit: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -310,6 +316,10 @@ struct MarkdownTextView: UIViewRepresentable {
         if text == "# " {
             view.selectedRange = NSRange(location: 2, length: 0)
         }
+        context.coordinator.noteStore = noteStore
+        context.coordinator.notePath = notePath
+        context.coordinator.onOpenAttachment = onOpenAttachment
+        context.coordinator.attachmentRevision = attachmentRevision
         context.coordinator.attach(to: view, zoomScale: zoomScale, initialCollapsedHeadings: initialCollapsedHeadings)
         view.inputAccessoryView = EditorKeyboardBar(textView: view, coordinator: context.coordinator)
         context.coordinator.revision = externalRevision
@@ -361,6 +371,10 @@ struct MarkdownTextView: UIViewRepresentable {
         context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         context.coordinator.autoSortCheckedTasks = autoSortCheckedTasks
         context.coordinator.bridge = bridge
+        context.coordinator.noteStore = noteStore
+        context.coordinator.notePath = notePath
+        context.coordinator.onOpenAttachment = onOpenAttachment
+        context.coordinator.attachmentRevision = attachmentRevision
         context.coordinator.bindBridge(to: view)
         context.coordinator.setZoomScale(zoomScale, in: view)
         context.coordinator.onTimestampTap = onTimestampTap
@@ -373,6 +387,7 @@ struct MarkdownTextView: UIViewRepresentable {
         // The undo steps were for the old text. Replayed on this one, they would write wrong bytes.
         view.undoManager?.removeAllActions()
         view.selectedRange = NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0)
+        context.coordinator.attachments?.externalContentChanged()
         context.coordinator.reloaded(view)
         context.coordinator.syncBridge(for: view)
         view.setContentOffset(offset, animated: false)
@@ -388,6 +403,29 @@ struct MarkdownTextView: UIViewRepresentable {
         var revision = 0
         private(set) var preview: LivePreview?
         private(set) var tables: TableOverlay?
+        private(set) var attachments: AttachmentOverlay?
+        var noteStore: NoteStore? {
+            didSet {
+                guard noteStore !== oldValue else { return }
+                attachments?.store = noteStore
+                attachments?.externalContentChanged()
+            }
+        }
+        var notePath: String? {
+            didSet {
+                guard notePath != oldValue else { return }
+                attachments?.sourceNotePath = notePath
+            }
+        }
+        var attachmentRevision = 0 {
+            didSet {
+                guard attachmentRevision != oldValue else { return }
+                attachments?.externalContentChanged()
+            }
+        }
+        var onOpenAttachment: ((String) -> Void)? {
+            didSet { attachments?.openAttachment = onOpenAttachment }
+        }
         private nonisolated(unsafe) var voiceOverObserver: NSObjectProtocol?
         /// Text size and Bold Text. The styling sets its fonts itself, so `adjustsFontForContentSizeCategory` alone
         /// can't follow them: bold and heading fonts made from a text style's font lose that style.
@@ -544,6 +582,7 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.restyleAll()
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.fontsChanged()
+            attachments?.fontsChanged()
         }
 
         func setZoomScale(_ scale: CGFloat, in view: UITextView) {
@@ -553,6 +592,7 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.setZoomScale(clamped)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.fontsChanged()
+            attachments?.fontsChanged()
         }
 
         func applyInteractiveZoom(_ scale: CGFloat, in view: UITextView) {
@@ -569,6 +609,7 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.restoreCollapsedHeadingKeys(savedCollapsed, avoiding: view.selectedRange)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.tablesReloaded(from: focus)
+            attachments?.attachmentsChanged()
             settleSelection(of: view)
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
@@ -588,6 +629,14 @@ struct MarkdownTextView: UIViewRepresentable {
                 self.tableFocusChanged(in: view)
             }
             self.tables = tables
+            let attachmentOverlay = AttachmentOverlay(
+                textView: view,
+                preview: preview,
+                store: noteStore,
+                sourceNotePath: notePath,
+                openAttachment: { [weak self] path in self?.onOpenAttachment?(path) }
+            )
+            self.attachments = attachmentOverlay
             preview.editWentUnannounced = { [weak self, weak view] in
                 guard let self, let view, view.markedTextRange == nil else { return }
                 self.textViewDidChange(view)
@@ -595,13 +644,16 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.reload(selection: view.selectedRange, focused: view.isFirstResponder)
             preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange)
             tables.tablesChanged()
+            attachmentOverlay.attachmentsChanged()
             settleSelection(of: view)
             voiceOverObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main) { [weak self, weak preview, weak view] _ in
                 MainActor.assumeIsolated {
                     preview?.setHidesMarks(!UIAccessibility.isVoiceOverRunning)
                     if let self, let view {
                         if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
+                        if preview?.takeAttachmentsChange() == true { self.attachments?.attachmentsChanged() }
                         self.tables?.layoutGrids()
+                        self.attachments?.layoutAttachments()
                         self.syncBridge(for: view)
                     }
                 }
@@ -668,6 +720,11 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.removeLink = { [weak self, weak view] range in
                 guard let self, let view else { return }
                 self.performRemoveLink(range: range, in: view)
+            }
+            bridge.insertAttachment = { [weak self, weak view] path in
+                guard let self, let view else { return }
+                let edit = MarkdownEdits.insertAttachmentEmbed(path, in: view.text, selection: view.selectedRange)
+                self.apply(edit, in: view)
             }
             bridge.dismissKeyboard = { [weak self, weak view] in
                 guard let self, let view else { return }
@@ -970,7 +1027,9 @@ struct MarkdownTextView: UIViewRepresentable {
                 applyingEdit = false
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (textView as? EditorTextView)?.gridsNeedLayout()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
@@ -981,7 +1040,9 @@ struct MarkdownTextView: UIViewRepresentable {
         func expandAllSections(in textView: UITextView) {
             guard textView.markedTextRange == nil, let preview, preview.expandAllHeadings() else { return }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (textView as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: textView)
@@ -1000,7 +1061,9 @@ struct MarkdownTextView: UIViewRepresentable {
                 applyingEdit = false
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (textView as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: textView)
@@ -1038,6 +1101,8 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.update(selection: textView.selectedRange, focused: textView.isFirstResponder)
             textView.typingAttributes = preview.typingAttributes(at: textView.selectedRange.location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            attachments?.layoutAttachments()
             if preview.context.collapsedHeadings != beforeCollapsed {
                 onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             }
@@ -1299,6 +1364,7 @@ final class EditorTextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         coordinator?.tables?.layoutGrids()
+        coordinator?.attachments?.layoutAttachments()
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -1455,6 +1521,12 @@ struct MarkdownTextView: NSViewRepresentable {
     /// Unused on Mac: the date line there is a fixed row above the editor (`NoteScreen.noteTimestampHeader`).
     var timestamp: String? = nil
     var onTimestampTap: (() -> Void)? = nil
+    /// The vault backing image/PDF embeds. Nil leaves them as missing placeholders (previews and tests included).
+    var noteStore: NoteStore? = nil
+    var notePath: String? = nil
+    /// Bumped when sync changes files while this note is open, so media can be decoded again.
+    var attachmentRevision: Int = 0
+    var onOpenAttachment: ((String) -> Void)? = nil
     let onEdit: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -1487,6 +1559,10 @@ struct MarkdownTextView: NSViewRepresentable {
             view.setSelectedRange(NSRange(location: 2, length: 0))
         }
         view.setAccessibilityIdentifier("note.editor.text")
+        context.coordinator.noteStore = noteStore
+        context.coordinator.notePath = notePath
+        context.coordinator.onOpenAttachment = onOpenAttachment
+        context.coordinator.attachmentRevision = attachmentRevision
         context.coordinator.attach(to: view, zoomScale: zoomScale, initialCollapsedHeadings: initialCollapsedHeadings)
         context.coordinator.revision = externalRevision
         let startCell = startCell
@@ -1513,6 +1589,10 @@ struct MarkdownTextView: NSViewRepresentable {
         context.coordinator.onCollapsedHeadingsChange = onCollapsedHeadingsChange
         context.coordinator.autoSortCheckedTasks = autoSortCheckedTasks
         context.coordinator.bridge = bridge
+        context.coordinator.noteStore = noteStore
+        context.coordinator.notePath = notePath
+        context.coordinator.onOpenAttachment = onOpenAttachment
+        context.coordinator.attachmentRevision = attachmentRevision
         if let view = scroll.documentView as? NSTextView {
             context.coordinator.bindBridge(to: view)
             context.coordinator.setZoomScale(zoomScale, in: view)
@@ -1524,6 +1604,7 @@ struct MarkdownTextView: NSViewRepresentable {
         // The undo steps were for the old text. Replayed on this one, they would write wrong bytes.
         context.coordinator.undoManager.removeAllActions()
         view.setSelectedRange(NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0))
+        context.coordinator.attachments?.externalContentChanged()
         context.coordinator.reloaded(view)
         context.coordinator.syncBridge(for: view)
     }
@@ -1540,6 +1621,29 @@ struct MarkdownTextView: NSViewRepresentable {
         let undoManager = UndoManager()
         private(set) var preview: LivePreview?
         private(set) var tables: TableOverlay?
+        private(set) var attachments: AttachmentOverlay?
+        var noteStore: NoteStore? {
+            didSet {
+                guard noteStore !== oldValue else { return }
+                attachments?.store = noteStore
+                attachments?.externalContentChanged()
+            }
+        }
+        var notePath: String? {
+            didSet {
+                guard notePath != oldValue else { return }
+                attachments?.sourceNotePath = notePath
+            }
+        }
+        var attachmentRevision = 0 {
+            didSet {
+                guard attachmentRevision != oldValue else { return }
+                attachments?.externalContentChanged()
+            }
+        }
+        var onOpenAttachment: ((String) -> Void)? {
+            didSet { attachments?.openAttachment = onOpenAttachment }
+        }
         private var voiceOverObservation: NSKeyValueObservation?
         private nonisolated(unsafe) var undoObservers: [NSObjectProtocol] = []
         private var isApplying = false
@@ -1571,6 +1675,7 @@ struct MarkdownTextView: NSViewRepresentable {
             preview.restoreCollapsedHeadingKeys(savedCollapsed, avoiding: view.selectedRange())
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             tables?.tablesReloaded(from: focus)
+            attachments?.attachmentsChanged()
             settleSelection(of: view)
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
@@ -1587,6 +1692,7 @@ struct MarkdownTextView: NSViewRepresentable {
             preview.setZoomScale(clamped)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             tables?.fontsChanged()
+            attachments?.fontsChanged()
         }
 
         func applyInteractiveZoom(_ scale: CGFloat, in view: NSTextView) {
@@ -1609,6 +1715,14 @@ struct MarkdownTextView: NSViewRepresentable {
                 self.syncBridge(for: view)
             }
             self.tables = tables
+            let attachmentOverlay = AttachmentOverlay(
+                textView: view,
+                preview: preview,
+                store: noteStore,
+                sourceNotePath: notePath,
+                openAttachment: { [weak self] path in self?.onOpenAttachment?(path) }
+            )
+            self.attachments = attachmentOverlay
             preview.editWentUnannounced = { [weak self, weak view] in
                 guard let self, let view, !view.hasMarkedText() else { return }
                 self.textChanged(in: view)
@@ -1616,6 +1730,7 @@ struct MarkdownTextView: NSViewRepresentable {
             preview.reload(selection: view.selectedRange(), focused: view.window?.firstResponder === view)
             preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange())
             tables.tablesChanged()
+            attachmentOverlay.attachmentsChanged()
             settleSelection(of: view)
             voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self, weak preview, weak view] workspace, _ in
                 let enabled = workspace.isVoiceOverEnabled
@@ -1623,7 +1738,9 @@ struct MarkdownTextView: NSViewRepresentable {
                     preview?.setHidesMarks(!enabled)
                     if let self, let view {
                         if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
+                        if preview?.takeAttachmentsChange() == true { self.attachments?.attachmentsChanged() }
                         self.tables?.layoutGrids()
+                        self.attachments?.layoutAttachments()
                         self.syncBridge(for: view)
                     }
                 }
@@ -1671,6 +1788,11 @@ struct MarkdownTextView: NSViewRepresentable {
             bridge.removeLink = { [weak self, weak view] range in
                 guard let self, let view else { return }
                 self.performRemoveLink(range: range, in: view)
+            }
+            bridge.insertAttachment = { [weak self, weak view] path in
+                guard let self, let view else { return }
+                let edit = MarkdownEdits.insertAttachmentEmbed(path, in: view.string, selection: view.selectedRange())
+                self.apply(edit, in: view)
             }
             bridge.undo = { [weak self, weak view] in
                 guard let self, let view else { return }
@@ -1917,7 +2039,9 @@ struct MarkdownTextView: NSViewRepresentable {
                 isApplying = false
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: view)
@@ -1927,7 +2051,9 @@ struct MarkdownTextView: NSViewRepresentable {
         func expandAllSections(in view: NSTextView) {
             guard !view.hasMarkedText(), let preview, preview.expandAllHeadings() else { return }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: view)
@@ -1946,7 +2072,9 @@ struct MarkdownTextView: NSViewRepresentable {
                 isApplying = false
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
             tables?.layoutGrids()
+            attachments?.layoutAttachments()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: view)
@@ -1983,6 +2111,8 @@ struct MarkdownTextView: NSViewRepresentable {
             preview.update(selection: view.selectedRange(), focused: view.window?.firstResponder === view)
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            attachments?.layoutAttachments()
             if preview.context.collapsedHeadings != beforeCollapsed {
                 onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             }
@@ -2159,16 +2289,19 @@ final class EditorTextView: NSTextView {
     override func layout() {
         super.layout()
         coordinator?.tables?.layoutGrids()
+        coordinator?.attachments?.layoutAttachments()
     }
 
     override func prepareContent(in rect: NSRect) {
         super.prepareContent(in: rect)
         coordinator?.tables?.layoutGrids()
+        coordinator?.attachments?.layoutAttachments()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         coordinator?.tables?.layoutGrids()
+        coordinator?.attachments?.layoutAttachments()
     }
 
     /// The grids are this view's children to a screen reader too.

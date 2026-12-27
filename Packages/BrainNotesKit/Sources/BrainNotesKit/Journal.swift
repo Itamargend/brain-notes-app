@@ -17,6 +17,12 @@ public struct OutboxOp: Sendable, Equatable {
     /// note files are locked, and so that a note file lost before it was pushed can be written again.
     /// Like everything of the repo, the journal is out of backups (`NoteStore.init`).
     public var content: String?
+    /// Binary bytes for an image/PDF attachment. Text notes keep using `content`; an attachment uses this because
+    /// arbitrary bytes are not necessarily UTF-8. Like `content`, it lets a push finish while files are locked.
+    public var contentData: Data?
+    /// The remote blob this edit/delete/move started from. For attachments this is the conflict base even after
+    /// `files.blob_sha` moves forward with a pull; for Markdown it is informational (text uses `baseText` instead).
+    public var baseBlobSha: String?
     public var rev: Int
     /// Taken out of pushes until the note is edited again (rejected by GitHub or the planner).
     public var parked: Bool
@@ -154,6 +160,12 @@ public final class Journal: @unchecked Sendable {
             }
             try db.alter(table: "files") { t in
                 t.add(column: "lock_name", .boolean).notNull().defaults(to: false)
+            }
+        }
+        m.registerMigration("v3") { db in
+            try db.alter(table: "outbox") { t in
+                t.add(column: "content_data", .blob)
+                t.add(column: "base_blob_sha", .text)
             }
         }
         try m.migrate(queue)
@@ -341,7 +353,8 @@ public final class Journal: @unchecked Sendable {
     static func opRow(_ r: Row) -> OutboxOp? {
         guard let kind = OpKind(rawValue: r["kind"]) else { return nil }
         return OutboxOp(seq: r["seq"], opId: r["op_id"], opTime: r["op_time"], kind: kind, path: r["path"],
-                        contentHash: r["content_hash"], content: r["content"], rev: r["rev"],
+                        contentHash: r["content_hash"], content: r["content"], contentData: r["content_data"],
+                        baseBlobSha: r["base_blob_sha"], rev: r["rev"],
                         parked: r["parked"], inFlight: r["in_flight"], movedFrom: r["moved_from"])
     }
 
@@ -378,16 +391,22 @@ public final class Journal: @unchecked Sendable {
 
     /// Add or update the op for a path, all in the caller's transaction.
     static func upsertOp(_ db: Database, path: String, kind: OpKind, content: String?, newId: String, time: String,
-                         movedFrom: String? = nil) throws {
-        let hash = content.map(contentHash)
+                         movedFrom: String? = nil, contentData: Data? = nil, baseBlobSha: String? = nil) throws {
+        let hash = contentData.map(sha256Hex) ?? content.map(contentHash)
         if let existing = try op(db, path: path) {
             let nextMovedFrom: String? = (kind == .move) ? (movedFrom ?? existing.movedFrom) : nil
-            try db.execute(sql: "UPDATE outbox SET kind = ?, content = ?, content_hash = ?, moved_from = ?, rev = rev + 1, parked = 0 WHERE path = ?",
-                           arguments: [kind.rawValue, content, hash, nextMovedFrom, path])
+            try db.execute(sql: """
+                UPDATE outbox SET kind = ?, content = ?, content_data = ?, content_hash = ?, base_blob_sha = ?, moved_from = ?,
+                  rev = rev + 1, parked = 0 WHERE path = ?
+                """,
+                           arguments: [kind.rawValue, content, contentData, hash, baseBlobSha, nextMovedFrom, path])
         } else {
             let nextMovedFrom: String? = (kind == .move) ? movedFrom : nil
-            try db.execute(sql: "INSERT INTO outbox(op_id, op_time, kind, path, content_hash, content, moved_from) VALUES(?,?,?,?,?,?,?)",
-                           arguments: [newId, time, kind.rawValue, path, hash, content, nextMovedFrom])
+            try db.execute(sql: """
+                INSERT INTO outbox(op_id, op_time, kind, path, content_hash, content, content_data, base_blob_sha, moved_from)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                           arguments: [newId, time, kind.rawValue, path, hash, content, contentData, baseBlobSha, nextMovedFrom])
         }
     }
 

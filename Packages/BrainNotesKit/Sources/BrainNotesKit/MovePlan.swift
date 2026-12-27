@@ -44,8 +44,8 @@ public enum MoveProblem: Error, Equatable, Sendable {
     case intoItself
     /// Notes with changes that are not on GitHub yet. Sync first.
     case unsynced([String])
-    /// Files in the folder this app does not sync (images, dot files, `private/`, a case twin of the folder).
-    /// Moving only the notes would split the folder on GitHub.
+    /// Files in the folder this app does not sync (unsupported binaries, dot files, `private/`, a case twin of the folder).
+    /// Moving only the syncable files would split the folder on GitHub.
     case leftBehind([String])
     /// The bytes on GitHub are not exact UTF-8, so the same blob can't be written at the new path.
     case notText(String)
@@ -259,7 +259,7 @@ enum MovePlanner {
         var items: [MovePlan.Item] = []
         for e in inside {
             let to = MovePaths.rebase(e.path, from: folder, to: target)
-            guard checkPath(to) == nil, FileStore.nameFits(to) else { throw MoveProblem.notAllowed(to) }
+            guard PathPolicy.isSyncable(to), FileStore.nameFits(to) else { throw MoveProblem.notAllowed(to) }
             items.append(.init(from: e.path, to: to, sha: e.sha))
         }
         let moved = empties.map { MoveResult.Move(from: $0, to: MovePaths.rebase($0, from: folder, to: target)) }
@@ -312,7 +312,7 @@ enum MovePlanner {
         var items: [MovePlan.Item] = []
         for e in inside {
             let to = MovePaths.rebase(e.path, from: folder, to: wanted)
-            guard checkPath(to) == nil, FileStore.nameFits(to) else { throw MoveProblem.notAllowed(to) }
+            guard PathPolicy.isSyncable(to), FileStore.nameFits(to) else { throw MoveProblem.notAllowed(to) }
             items.append(.init(from: e.path, to: to, sha: e.sha))
         }
         let moved = empties.map { MoveResult.Move(from: $0, to: MovePaths.rebase($0, from: folder, to: wanted)) }

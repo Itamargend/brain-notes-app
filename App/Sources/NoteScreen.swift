@@ -253,6 +253,7 @@ struct NoteScreen: View {
     @State private var showingMoveSheet = false
     @State private var showingNoteInfo = false
     @State private var backlinksExpanded = false
+    @State private var shownAttachment: AttachmentPresentation?
     private let autofocusOnOpen: Bool
     private let isDetachedWindow: Bool
 
@@ -328,6 +329,10 @@ struct NoteScreen: View {
                         bridge.dismissKeyboard?()
                         showingNoteInfo = true
                     },
+                    noteStore: app.session?.store,
+                    notePath: model.path,
+                    attachmentRevision: app.changeTick,
+                    onOpenAttachment: { shownAttachment = AttachmentPresentation(path: $0) },
                     onEdit: { model.userEdited($0, app: app) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -440,6 +445,20 @@ struct NoteScreen: View {
             .sheetPrivacyCover()
         }
         #endif
+        .attachmentEditing(
+            store: app.session?.store,
+            appearanceColorScheme: app.appearance.colorScheme,
+            isPresented: $bridge.showAttachmentPicker,
+            insertEmbed: { path in bridge.insertAttachment?(path) },
+            restoreKeyboard: { bridge.restoreKeyboardIfNeeded?() }
+        )
+        .sheet(item: $shownAttachment) { attachment in
+            AttachmentViewer(path: attachment.path, store: app.session?.store)
+                #if os(iOS)
+                .preferredColorScheme(app.appearance.colorScheme)
+                #endif
+                .sheetPrivacyCover()
+        }
         .toolbar { toolbar }
         .brainSurface(.editor)
         .focusedSceneValue(\.editorIsOpen, model.loaded && !model.missing)
@@ -520,19 +539,19 @@ struct NoteScreen: View {
     /// Resolves internal Brain Note links safely or opens allowlisted external URLs (`http`, `https`, `mailto`).
     private func openLink(_ match: MarkdownEdits.LinkMatch) async {
         if let store = app.session?.store {
-            let paths = await store.index.allPaths()
+            let paths = store.journal.activeLocalPaths()
             let resolver = LinkResolver(paths: paths)
             if match.isWiki {
                 let targetName = WikiLinks.parse("[[\(match.destination)]]").first?.name ?? match.destination
                 if let resolved = resolver.resolve(targetName, from: model.path),
-                   PathPolicy.isVisible(resolved),
+                   PathPolicy.isLinkable(resolved),
                    !FolderPlaceholder.isPlaceholder(resolved) {
-                    router.open(.note(resolved))
+                    openLinkedFile(resolved)
                 }
                 return
             }
-            if let resolvedNote = resolver.resolveMarkdownLink(match.destination, from: model.path) {
-                router.open(.note(resolvedNote))
+            if let resolved = resolver.resolveMarkdownLink(match.destination, from: model.path) {
+                openLinkedFile(resolved)
                 return
             }
         }
@@ -542,6 +561,15 @@ struct NoteScreen: View {
         #else
         NSWorkspace.shared.open(safeURL)
         #endif
+    }
+
+    /// Opens a resolved internal link as the kind of file it is: notes navigate, images/PDFs open in the native viewer.
+    private func openLinkedFile(_ path: String) {
+        if AttachmentPolicy.isAttachment(path) {
+            shownAttachment = AttachmentPresentation(path: path)
+        } else if PathPolicy.isVisible(path) {
+            router.open(.note(path))
+        }
     }
 
     /// A failed save stays in words as well: it asks the user to do something.

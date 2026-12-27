@@ -143,7 +143,7 @@ actor RecordingClient: GitHubClient {
         for dest in ["private", "_capture", "_trash", ".git", "x.md", "a//b", "../up"] {
             await #expect(throws: MoveProblem.notAllowed(dest), "\(dest)") { try await mover.moveNote("todo.md", toFolder: dest) }
         }
-        await #expect(throws: MoveProblem.leftBehind(["assets/photo.png"])) { try await mover.moveFolder("assets", into: "notes") }
+        await #expect(throws: MoveProblem.leftBehind(["assets/photo.bin"])) { try await mover.moveFolder("assets", into: "notes") }
         await #expect(throws: MoveProblem.notAllowed("_inbox")) { try await mover.moveFolder("_inbox", into: "notes") }
         await #expect(throws: MoveProblem.intoItself) { try await mover.moveFolder("notes", into: "notes/deeper") }
         await #expect(throws: MoveProblem.alreadyThere) { try await mover.moveFolder("notes", into: "") }
@@ -319,6 +319,32 @@ actor RecordingClient: GitHubClient {
         #expect(!h.store.files.exists("notes"), "nothing is left at the old place")
         #expect(pins.paths() == ["people/notes/beta.md", "todo.md"])
         #expect(h.store.journal.allFiles().allSatisfy { !MovePaths.hasPrefix($0.path, "notes/") })
+    }
+
+    @Test func attachmentsMoveWithTheirFolderByteForByte() async throws {
+        let (h, mover, client, _) = try await setUp()
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xD8, 0xFF, 0x00])
+        await h.fake.commitRemoteBinary([("media/pic.png", bytes)], message: "bot: add media")
+        await h.sync()
+        let other = try h.secondDevice()
+        await other.sync()
+        let sha = try #require(h.store.journal.file("media/pic.png")?.blobSha)
+
+        let result = try await mover.moveFolder("media", into: "notes")
+        #expect(result.files == [.init(from: "media/pic.png", to: "notes/media/pic.png")])
+        #expect(await client.treeWrites == [[TreeWrite(path: "media/pic.png", change: .delete),
+                                            TreeWrite(path: "notes/media/pic.png", change: .blob(sha: sha))]])
+        #expect(await h.fake.data("notes/media/pic.png") == bytes)
+        #expect(await h.fake.data("media/pic.png") == nil)
+        #expect(h.localData("notes/media/pic.png") == bytes)
+        #expect(h.localData("media/pic.png") == nil)
+        #expect(h.store.journal.file("notes/media/pic.png")?.blobSha == sha)
+        #expect(h.store.status(of: "notes/media/pic.png") == .synced)
+
+        await other.sync()
+        #expect(other.localData("notes/media/pic.png") == bytes, "a second device receives the moved attachment byte for byte")
+        #expect(other.localData("media/pic.png") == nil)
+        #expect(other.store.journal.file("notes/media/pic.png")?.blobSha == sha)
     }
 
     @Test func aTakenFolderNameGetsANumber() async throws {

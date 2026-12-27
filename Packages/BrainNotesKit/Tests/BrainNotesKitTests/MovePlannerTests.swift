@@ -98,7 +98,10 @@ import Testing
 
     @Test func aFolderMovesWholeOrNotAtAll() throws {
         let t = tree(["notes/a.md", "notes/deep/b.md", "notes/pic.png", "notes/.obsidian/x.md", "people/c.md"])
-        #expect(throws: MoveProblem.leftBehind(["notes/.obsidian/x.md", "notes/pic.png"])) { try MovePlanner.folder("notes", into: "people", t) }
+        #expect(throws: MoveProblem.leftBehind(["notes/.obsidian/x.md"])) { try MovePlanner.folder("notes", into: "people", t) }
+        let withImage = tree(["notes/a.md", "notes/pic.png"])
+        let imagePlan = try MovePlanner.folder("notes", into: "people", withImage)
+        #expect(imagePlan.items.map(\.to) == ["people/notes/a.md", "people/notes/pic.png"], "synced attachments move with their folder")
         let twins = tree(["notes/a.md", "Notes/b.md"])
         #expect(throws: MoveProblem.leftBehind(["Notes/b.md"])) { try MovePlanner.folder("notes", into: "x", twins) }
         let clean = tree(["notes/a.md", "notes/deep/b.md"], empty: ["notes/later"])
@@ -123,7 +126,7 @@ import Testing
     }
 
     @Test func aPlaceholderOnlyForAFolderGitHubDoesNotHave() throws {
-        let t = tree(["notes/a.md", "assets/photo.png"])
+        let t = tree(["notes/a.md", "assets/photo.bin"])
         #expect(try MovePlanner.placeholder(for: "Ideas", t) == "Ideas/_folder.md")
         #expect(try MovePlanner.placeholder(for: "notes", t) == nil)
         #expect(try MovePlanner.placeholder(for: "ASSETS", t) == nil, "any file keeps a folder, in any case")

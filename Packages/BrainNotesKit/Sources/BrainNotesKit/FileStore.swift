@@ -116,11 +116,12 @@ public struct FileStore: Sendable {
 
     public func write(_ path: String, _ text: String) throws { try write(path, Data(text.utf8)) }
 
-    /// Writes a note from GitHub. False when this file system cannot hold the name (GitHub takes longer
-    /// paths than APFS does), or when the note is over `maxNoteBytes`: more than the app opens, and more than it
-    /// could ever push back. Such a note stays on GitHub only, and sync carries on without it.
+    /// Writes a file from GitHub. False when this file system cannot hold the name (GitHub takes longer
+    /// paths than APFS does), or when it is over the app's type-specific limit: `maxNoteBytes` for Markdown,
+    /// `AttachmentPolicy.maxBytes` for image/PDF attachments. Such a file stays on GitHub only, and sync carries on without it.
     func writeIfPossible(_ path: String, _ data: Data) throws -> Bool {
-        guard Self.nameFits(path), data.count <= maxNoteBytes else { return false }
+        let limit = AttachmentPolicy.isAttachment(path) ? AttachmentPolicy.maxBytes : maxNoteBytes
+        guard Self.nameFits(path), data.count <= limit else { return false }
         do {
             try write(path, data)
             return true
