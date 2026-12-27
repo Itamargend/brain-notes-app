@@ -218,11 +218,11 @@ private struct InkwellSidebarView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: tab.systemImage)
-                                .font(.system(size: 19, weight: .regular))
+                                .font(.system(size: 21, weight: .regular))
                                 .frame(width: 24)
                                 .accessibilityHidden(true)
                             Text(tab.title)
-                                .font(.body)
+                                .font(.system(size: 19, weight: .regular))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(.primary)
