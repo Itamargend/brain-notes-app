@@ -12,7 +12,7 @@ import Testing
         #expect(h.local("עברית/רעיון.md") == "# רעיון\nטקסט בעברית\n")
         #expect(h.local(".obsidian/plugin.md") == nil)
         #expect(h.local("private/secret.md") == nil)
-        #expect(h.local("assets/photo.png") == nil)
+        #expect(h.local("assets/photo.bin") == nil)
         #expect(h.local("_trash/old.md") == "old\n")  // kept, but hidden
         #expect(h.store.index.count() == 7)  // no _trash
         #expect(await h.store.index.search("old").isEmpty)

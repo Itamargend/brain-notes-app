@@ -128,8 +128,8 @@ struct BrainNotesApp: App {
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
                 app.handleSpotlightActivity(activity)
             }
-            // Plan P2-4: note text must not show in the app switcher snapshot.
-            // B7-3: on a Mac, nor in an unfocused window (Command-Tab, another app in front, screen sharing).
+            // B7-3: on a Mac, not in an unfocused window (Command-Tab, another app in front, screen sharing).
+            // This fork leaves iOS scenes visible in the app switcher.
             .overlay { if shouldBlur { PrivacyCover() } }
             .onChange(of: shouldBlur, initial: true) { _, blurred in
                 app.isPrivacyCovered = blurred
@@ -137,7 +137,9 @@ struct BrainNotesApp: App {
     }
 
     private var shouldBlur: Bool {
-        #if os(macOS)
+        #if os(iOS)
+        PrivacyCoverPolicy.covers(isMac: false, phase: scenePhase, macSettledUnfocused: false, showsNoteContent: true)
+        #else
         PrivacyCoverPolicy.covers(
             isMac: true,
             phase: scenePhase,
@@ -145,14 +147,12 @@ struct BrainNotesApp: App {
             showsNoteContent: app.showsNoteContentForPrivacyCover,
             hideWhenInactive: app.listPreferences.hideWhenInactive
         )
-        #else
-        false
         #endif
     }
 }
 
 /// When the privacy cover hides the window.
-/// - iPhone/iPad: never on leaving `.active`, so the App Switcher snapshot shows the real note content.
+/// - iPhone/iPad: never in this fork; the App Switcher snapshot stays visible.
 /// - Mac: readable side-by-side by default (`hideWhenInactive == false`). When the user opts in via Settings
 ///   ("Hide notes when inactive"), blurs when in the background or unfocused over note content (leaving
 ///   sign-in, onboarding, and GitHub sheets readable).
@@ -251,10 +251,16 @@ struct PrivacyCover: View {
 }
 
 private struct SheetPrivacyCoverModifier: ViewModifier {
+    #if os(macOS)
     @Environment(AppModel.self) private var app
+    #endif
 
     private var shouldCover: Bool {
-        app.isPrivacyCovered
+        #if os(iOS)
+        return false
+        #else
+        return app.isPrivacyCovered
+        #endif
     }
 
     func body(content: Content) -> some View {
@@ -265,7 +271,7 @@ private struct SheetPrivacyCoverModifier: ViewModifier {
 }
 
 extension View {
-    /// Covers modal sheet content whenever the main privacy cover is active.
+    /// Covers modal sheet content whenever the Mac privacy cover is active.
     func sheetPrivacyCover() -> some View {
         modifier(SheetPrivacyCoverModifier())
     }

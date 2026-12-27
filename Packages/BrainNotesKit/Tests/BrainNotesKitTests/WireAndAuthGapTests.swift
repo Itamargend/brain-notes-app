@@ -130,6 +130,40 @@ private let goodSha = String(repeating: "b", count: 40)
         await #expect(throws: GitHubError.badResponse("blob")) { try await makeClient(none).blob(goodSha) }
     }
 
+    /// Binary tree entries become real Git blobs first; entries that move can reuse one already in the repository.
+    @Test func binaryTreeWritesUseTheBlobAPIAndReuseMoveBlobs() async throws {
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF])
+        let blobSha = GitBlob.sha(bytes)
+        let reused = String(repeating: "c", count: 40)
+        let treeSha = String(repeating: "d", count: 40)
+        let t = ScriptedTransport(
+            "{\"sha\":\"\(blobSha)\"}",
+            "{\"sha\":\"\(treeSha)\"}"
+        )
+        let result = try await makeClient(t).createTree(baseTree: goodSha, writes: [
+            TreeWrite(path: "attachments/new.png", change: .data(bytes)),
+            TreeWrite(path: "attachments/moved.png", change: .blob(sha: reused)),
+            TreeWrite(path: "notes/a.md", change: .content("# A\n")),
+            TreeWrite(path: "attachments/old.png", change: .delete),
+        ])
+        #expect(result == treeSha)
+        #expect(t.log.count == 2)
+        #expect(t.log[0].url?.path == "/repositories/1/git/blobs")
+        let blobBody = try #require(try JSONSerialization.jsonObject(with: t.log[0].httpBody ?? Data()) as? [String: Any])
+        #expect(blobBody["encoding"] as? String == "base64")
+        #expect(blobBody["content"] as? String == bytes.base64EncodedString())
+
+        #expect(t.log[1].url?.path == "/repositories/1/git/trees")
+        let treeBody = try #require(try JSONSerialization.jsonObject(with: t.log[1].httpBody ?? Data()) as? [String: Any])
+        #expect(treeBody["base_tree"] as? String == goodSha)
+        let entries = try #require(treeBody["tree"] as? [[String: Any]])
+        #expect(entries.count == 4)
+        #expect(entries[0]["sha"] as? String == blobSha)
+        #expect(entries[1]["sha"] as? String == reused)
+        #expect(entries[2]["content"] as? String == "# A\n")
+        #expect(entries[3]["sha"] is NSNull)
+    }
+
     /// Anything that is not a JSON object is a bad response, never a crash or an empty success.
     @Test func aBodyThatIsNotAnObjectIsABadResponse() async throws {
         await #expect(throws: GitHubError.badResponse("json")) { try await makeClient(ScriptedTransport("[]")).getCommit(goodSha) }

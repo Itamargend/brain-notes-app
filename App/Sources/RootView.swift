@@ -40,14 +40,18 @@ struct RootView: View {
                         ProgressView().controlSize(.large).accessibilityIdentifier("loading")
                     } else if router.usesStack {
                         StackRoot()
+                            #if os(macOS)
                             .overlay {
                                 if app.showSignIn || app.webSession.isPresenting { PrivacyCover() }
                             }
+                            #endif
                     } else {
                         SplitRoot()
+                            #if os(macOS)
                             .overlay {
                                 if app.showSignIn || app.webSession.isPresenting { PrivacyCover() }
                             }
+                            #endif
                     }
                 }
             }

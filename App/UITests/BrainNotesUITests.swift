@@ -86,9 +86,11 @@ final class BrainNotesUITests: XCTestCase {
 
     func testHomeShowsInboxFoldersAndAttention() {
         launch()
-        waitFor("home.allNotes")
         waitFor("home.inbox")
         waitFor("home.attention")
+        #if os(macOS)
+        waitFor("home.foldersSection.toggle")
+        #endif
         waitFor("folder.projects")
         waitFor("sync.pill")
         XCTAssertFalse(element("folder._trash").exists)
@@ -104,7 +106,6 @@ final class BrainNotesUITests: XCTestCase {
         }
         #else
         waitFor("folder.עברית")
-        waitFor("home.rootNotes")
         #endif
         screenshot("home")
     }

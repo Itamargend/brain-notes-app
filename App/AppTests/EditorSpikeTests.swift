@@ -258,28 +258,39 @@ final class EditorSpikeTests: XCTestCase {
     }
     #endif
 
-    /// The welcome document and the blue fork are both the approved notepad page, in its own colors.
-    func testTheOnboardingMarkIsTheNotepadPage() throws {
+    /// The welcome document and the in-app mark use the approved hand-drawn brain orbit.
+    func testTheOnboardingMarkIsTheBrainOrbit() throws {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let sources = app.appendingPathComponent("Sources")
         let flow = try String(contentsOf: sources.appendingPathComponent("Onboarding/OnboardingFlow.swift"), encoding: .utf8)
-        XCTAssertTrue(flow.contains("NotepadMark()"), "the first screen uses the notepad")
+        XCTAssertTrue(flow.contains("BrainMark(side: 76, animated: true)"), "the first screen uses the animated brain mark")
         XCTAssertTrue(flow.contains("Image(\"BrainMark\")"), "the asset, not a new drawing")
-        // `range(of:)` is a Range of indexes. The slice needs the bounds, not the ranges themselves.
-        let start = try XCTUnwrap(flow.range(of: "struct NotepadMark"))
-        let end = try XCTUnwrap(flow.range(of: "struct FeatureRow"))
-        XCTAssertLessThan(start.lowerBound, end.lowerBound)
-        let mark = flow[start.lowerBound..<end.lowerBound]
-        XCTAssertFalse(mark.contains("foregroundStyle"), "the artwork keeps its black band, white page, and gray rules")
-        XCTAssertFalse(mark.contains("systemName"), "not a symbol standing in for the logo")
+        XCTAssertFalse(flow.contains("NotepadMark"), "the retired notepad drawing is gone")
         let catalog = try String(contentsOf: app.appendingPathComponent("Assets.xcassets/BrainMark.imageset/Contents.json"), encoding: .utf8)
-        XCTAssertTrue(catalog.contains("\"filename\" : \"notepad.png\""))
-        XCTAssertTrue(catalog.contains("\"template-rendering-intent\" : \"original\""))
+        XCTAssertTrue(catalog.contains("\"filename\" : \"orbit.png\""))
+        XCTAssertTrue(catalog.contains("\"template-rendering-intent\" : \"template\""))
         XCTAssertFalse(catalog.contains("B4-cut-out"))
-        let png = app.appendingPathComponent("Assets.xcassets/BrainMark.imageset/notepad.png")
+        let png = app.appendingPathComponent("Assets.xcassets/BrainMark.imageset/orbit.png")
         XCTAssertTrue(FileManager.default.fileExists(atPath: png.path))
+        let oldPNG = app.appendingPathComponent("Assets.xcassets/BrainMark.imageset/notepad.png")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldPNG.path), "the retired notepad bitmap is gone")
         let svg = app.appendingPathComponent("Assets.xcassets/BrainMark.imageset/B4-cut-out-link-mark.svg")
         XCTAssertFalse(FileManager.default.fileExists(atPath: svg.path), "the old bracket mark is not still in the asset")
+    }
+
+    /// iOS and macOS use one Xcode icon-composer document, so neither platform can drift to a different app icon.
+    func testMacAndIOSUseTheSameIconComposerArtwork() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let project = try String(contentsOf: app.appendingPathComponent("project.yml"), encoding: .utf8)
+        XCTAssertTrue(project.contains("path: Brain.icon"), "the icon-composer document is a resource")
+        XCTAssertTrue(project.contains("ASSETCATALOG_COMPILER_APPICON_NAME: Brain"), "both platforms compile the same Brain icon")
+        let iconFolder = app.appendingPathComponent("Brain.icon")
+        let iconJSON = try String(contentsOf: iconFolder.appendingPathComponent("icon.json"), encoding: .utf8)
+        XCTAssertTrue(iconJSON.contains("\"supported-platforms\""))
+        XCTAssertTrue(iconJSON.contains("\"squares\":\"shared\""), "the square icon definition is shared across platforms")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: iconFolder.appendingPathComponent("Assets/Ink.png").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: iconFolder.appendingPathComponent("Assets/Paper.png").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: app.appendingPathComponent("Assets.xcassets/AppIcon.appiconset").path), "the divergent legacy asset-catalog icon is gone")
     }
 
     /// Mac dark mode is the Notes charcoal, with the sidebar, list, and editor apart. Light mode stays light.
@@ -343,14 +354,23 @@ final class EditorSpikeTests: XCTestCase {
         XCTAssertTrue(screen.contains("accessibilityIdentifier(\"note.done\")"))
         XCTAssertTrue(screen.contains(".ignoresSafeArea(.keyboard, edges: .bottom)"), "the iPhone note still runs under its bar")
         let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
-        XCTAssertTrue(folders.contains("app.rootNotes.filter(\\.isPinned)"), "left sidebar only shows root-level pins")
+        XCTAssertFalse(folders.contains("route: .allNotes"), "home has no All Notes row on either platform")
+        XCTAssertFalse(folders.contains("route: .rootNotes"), "home has no loose-root Notes row on either platform")
+        XCTAssertTrue(folders.contains("home.foldersSection.toggle"), "the Mac sidebar keeps the whole folders area collapsible")
+        XCTAssertTrue(folders.contains("homeSectionExpansionBinding"), "iPhone home sections collapse")
+        XCTAssertTrue(folders.contains("SectionHeaderInteractionBridge"), "iOS 27 section headers use the UIKit interaction bridge")
+        XCTAssertTrue(folders.contains("UIContextMenuInteraction"), "long-press section menus do not rely on SwiftUI contextMenu in a List header")
+        XCTAssertTrue(folders.contains("listSectionSpacing(.compact)"), "home keeps the verified compact system spacing")
+        XCTAssertTrue(folders.contains("collapsedHomeSections"), "both platforms share section collapse state")
+        XCTAssertTrue(folders.contains("SectionRootNotesRow"), "notes directly in a section root stay reachable")
+        XCTAssertTrue(folders.contains("onNewFolder: { folderDialogs.presentCreateFolder(parent: \"\") }"), "the Mac sidebar New Folder action creates a folder")
         XCTAssertFalse(folders.contains("app.pinnedNotes"), "folder pins stay scoped inside their folder list")
         let editor = try String(contentsOf: sources.appendingPathComponent("MarkdownViews.swift"), encoding: .utf8)
         XCTAssertTrue(editor.contains("view.inputAccessoryView = EditorKeyboardBar("), "the iPhone bar is unchanged")
         let bar = try String(contentsOf: sources.appendingPathComponent("EditorToolbar.swift"), encoding: .utf8)
         XCTAssertTrue(bar.contains("UIGlassEffect(style: .clear)"), "the iPhone pill stays glass")
         XCTAssertTrue(bar.contains("ToolbarItemGroup"), "a narrow Mac window uses the system overflow")
-        // Same as the notepad slice: take each match's lower bound before forming the subscript range.
+        // Same as the mark slice: take each match's lower bound before forming the subscript range.
         let commands = try XCTUnwrap(bar.range(of: "struct FormatCommands"))
         let buttons = try XCTUnwrap(bar.range(of: "struct EditorToolbarButtons"))
         XCTAssertLessThan(commands.lowerBound, buttons.lowerBound)

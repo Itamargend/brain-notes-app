@@ -1,5 +1,8 @@
 import BrainNotesKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 enum FolderDialog: Equatable {
     case create(parent: String, section: Bool)
@@ -246,7 +249,7 @@ private func homeFoldersInOrder(_ folders: [FolderNode], preferences: ListPrefer
     }
 }
 
-/// Home: Needs attention, All Notes, Inbox, Folders, Notes.
+/// Home: Needs attention, Inbox, then the same collapsible sections and folders on iPhone and Mac.
 struct FoldersView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
@@ -446,18 +449,6 @@ struct FoldersView: View {
                     .padding(.bottom, 6)
                 }
 
-                MacSidebarSectionHeader(title: "Notes")
-
-                MacSidebarSmartRow(
-                    route: .allNotes,
-                    rowID: "smart:allNotes",
-                    title: String(localized: "All Notes"),
-                    systemImage: "folder",
-                    count: app.noteCount,
-                    accessibilityID: "home.allNotes",
-                    onNewFolder: { folderDialogs.presentCreateSection() }
-                )
-
                 MacSidebarSmartRow(
                     route: .inbox,
                     rowID: "smart:inbox",
@@ -465,26 +456,26 @@ struct FoldersView: View {
                     systemImage: "tray",
                     count: app.inboxCount,
                     accessibilityID: "home.inbox",
-                    onNewFolder: { folderDialogs.presentCreateSection() }
+                    onNewFolder: { folderDialogs.presentCreateFolder(parent: "") }
                 )
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
 
-                MacSidebarSmartRow(
-                    route: .rootNotes,
-                    rowID: "smart:rootNotes",
-                    title: String(localized: "Notes"),
-                    systemImage: "note.text",
-                    count: app.rootNotes.count,
-                    accessibilityID: "home.rootNotes",
-                    onNewFolder: { folderDialogs.presentCreateSection() }
-                )
-                .brainFolderDropTarget(destinationFolder: "", allowsFolderDrop: true)
-
                 if !app.folders.isEmpty {
-                    MacSidebarSectionHeader(title: "Folders")
-                        .padding(.top, 10)
-                    ForEach(app.folders) { node in
-                        FolderRow(node: node, depth: 0)
+                    MacSidebarSectionHeader(
+                        title: LocalizedStringKey("Folders"),
+                        collapsed: app.listPreferences.homeFoldersCollapsed,
+                        accessibilityID: "home.foldersSection.toggle"
+                    ) {
+                        app.updateListPreferences { $0.homeFoldersCollapsed.toggle() }
+                    }
+                    .padding(.top, 10)
+                    if !app.listPreferences.homeFoldersCollapsed {
+                        ForEach(orderedHomeSections) { node in
+                            FolderRow(node: node, depth: 0)
+                        }
+                        ForEach(topLevelFolders) { node in
+                            FolderRow(node: node, depth: 0)
+                        }
                     }
                 }
 
@@ -578,9 +569,9 @@ struct FoldersView: View {
                 }
             }
         }
-        .environment(\.editMode, .constant(.active))
+        .modifier(HomeEditModeModifier())
         .platformGroupedList()
-        .modifier(HomeListSpacing())
+        .modifier(CompactHomeSectionSpacing())
         .accessibilityIdentifier("home.edit.list")
     }
 
@@ -632,13 +623,11 @@ struct FoldersView: View {
     }
 
     private func setHomeSection(_ node: FolderNode, expanded: Bool) {
-        withAnimation(.snappy(duration: 0.3, extraBounce: 0.02)) {
-            app.updateListPreferences { prefs in
-                if let index = prefs.collapsedHomeSections.firstIndex(of: node.path) {
-                    if expanded { prefs.collapsedHomeSections.remove(at: index) }
-                } else if !expanded {
-                    prefs.collapsedHomeSections.append(node.path)
-                }
+        app.updateListPreferences { prefs in
+            if let index = prefs.collapsedHomeSections.firstIndex(of: node.path) {
+                if expanded { prefs.collapsedHomeSections.remove(at: index) }
+            } else if !expanded {
+                prefs.collapsedHomeSections.append(node.path)
             }
         }
     }
@@ -667,9 +656,6 @@ struct FoldersView: View {
             moveUp: { moveHomeSection(node, by: -1) },
             moveDown: { moveHomeSection(node, by: 1) }
         )
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder
@@ -700,11 +686,13 @@ struct FoldersView: View {
             }
             ForEach(orderedHomeSections) { node in
                 Section(isExpanded: homeSectionExpansionBinding(for: node)) {
+                    if node.ownCount > 0 {
+                        SectionRootNotesRow(node: node)
+                    }
                     ForEach(orderedHomeChildren(node)) { FolderRow(node: $0) }
                 } header: {
                     homeSectionHeaderRow(node)
                 }
-                .listSectionMargins(.vertical, 0)
             }
             if !topLevelFolders.isEmpty {
                 Section {
@@ -745,7 +733,7 @@ struct FoldersView: View {
         }
         .animation(.snappy(duration: 0.28, extraBounce: 0.02), value: app.rootNotes.map { "\($0.path):\($0.isPinned)" })
         .platformGroupedList()
-        .modifier(HomeListSpacing())
+        .modifier(CompactHomeSectionSpacing())
         .overlay {
             if app.folders.isEmpty, app.rootNotes.isEmpty, app.inboxCount == 0, app.snapshot.state.isBusy {
                 ProgressView("Getting your notes")
@@ -777,6 +765,30 @@ extension View {
         return listStyle(.sidebar)
             .brainSurface(.sidebar)
         #endif
+    }
+}
+
+/// A route to notes stored directly in a section root. Sections normally hold folders, but a repository can
+/// already contain `_Section/note.md`; those notes stay visible in search and must remain reachable from Home.
+private struct SectionRootNotesRow: View {
+    let node: FolderNode
+    var depth: Int = 0
+
+    var body: some View {
+        RouteLink(.folder(node.path), contextRowID: nil, inList: false) {
+            HStack(spacing: 0) {
+                if depth > 0 {
+                    Spacer().frame(width: CGFloat(depth) * 14)
+                }
+                CountRow(
+                    title: String(localized: "Notes"),
+                    systemImage: "note.text",
+                    count: node.ownCount,
+                    leadingChevronSpace: true
+                )
+            }
+        }
+        .accessibilityIdentifier("section.notes.\(node.path)")
     }
 }
 
@@ -828,12 +840,20 @@ struct CountRow: View {
     }
 }
 
-private struct HomeListSpacing: ViewModifier {
+private struct HomeEditModeModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
+        content.environment(\.editMode, .constant(.active))
+        #else
         content
-            .listSectionSpacing(.custom(18))
-            .listRowSpacing(0)
+        #endif
+    }
+}
+
+private struct CompactHomeSectionSpacing: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.listSectionSpacing(.compact)
         #else
         content
         #endif
@@ -858,6 +878,7 @@ private struct HomeEditStaticRow: View {
 
 private struct HomeSectionHeader: View {
     @Environment(FolderDialogCenter.self) private var folderDialogs
+    @State private var contextMenuPresented = false
     let node: FolderNode
     let collapsed: Bool
     let canMoveUp: Bool
@@ -873,71 +894,211 @@ private struct HomeSectionHeader: View {
                 .foregroundStyle(Color.secondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Image(systemName: "chevron.down")
+            Image(systemName: collapsed ? "chevron.forward" : "chevron.down")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.secondary)
-                .rotationEffect(.degrees(collapsed ? -90 : 0))
         }
     }
 
     var body: some View {
-        Button(action: toggle) {
-            labelContent
-                .offset(y: 2)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottom)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                folderDialogs.presentRename(node, section: true)
-            } label: {
-                Label("Rename Section…", systemImage: "pencil")
+        labelContent
+            .opacity(contextMenuPresented ? 0 : 1)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                SectionHeaderInteractionOverlay(
+                    canMoveUp: canMoveUp,
+                    canMoveDown: canMoveDown,
+                    toggle: toggle,
+                    rename: { folderDialogs.presentRename(node, section: true) },
+                    moveUp: moveUp,
+                    moveDown: moveDown,
+                    delete: { folderDialogs.presentDelete(node, section: true) },
+                    setMenuPresented: { contextMenuPresented = $0 },
+                    preview: AnyView(
+                        labelContent
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 44)
+                            .frame(idealWidth: 320)
+                    )
+                )
             }
-
-            Button(action: moveUp) {
-                Label("Move Up", systemImage: "arrow.up")
-            }
-            .disabled(!canMoveUp)
-
-            Button(action: moveDown) {
-                Label("Move Down", systemImage: "arrow.down")
-            }
-            .disabled(!canMoveDown)
-
-            Divider()
-
-            Button(role: .destructive) {
-                folderDialogs.presentDelete(node, section: true)
-            } label: {
-                Label("Delete Section", systemImage: "trash")
-            }
-        } preview: {
-            labelContent
-                .padding(.horizontal, 20)
-                .frame(minHeight: 44)
-                .frame(idealWidth: 320)
-        }
-        .accessibilityLabel(PathPolicy.displayName(forFolder: node.path))
-        .accessibilityHint(collapsed ? String(localized: "Expand Section") : String(localized: "Collapse Section"))
-        .accessibilityIdentifier("section.toggle.\(node.path)")
-        .brainFolderDropTarget(destinationFolder: node.path, allowsNoteDrop: false, allowsFolderDrop: true, allowsExternalFileDrop: false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(PathPolicy.displayName(forFolder: node.path))
+            .accessibilityHint(collapsed ? String(localized: "Expand Section") : String(localized: "Collapse Section"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("section.toggle.\(node.path)")
+            .brainFolderDropTarget(destinationFolder: node.path, allowsNoteDrop: false, allowsFolderDrop: true, allowsExternalFileDrop: false)
     }
 }
+
+private struct SectionHeaderInteractionOverlay: View {
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let rename: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    let delete: () -> Void
+    let setMenuPresented: (Bool) -> Void
+    let preview: AnyView
+
+    var body: some View {
+        #if os(iOS)
+        SectionHeaderInteractionBridge(
+            canMoveUp: canMoveUp,
+            canMoveDown: canMoveDown,
+            toggle: toggle,
+            rename: rename,
+            moveUp: moveUp,
+            moveDown: moveDown,
+            delete: delete,
+            setMenuPresented: setMenuPresented,
+            preview: preview
+        )
+        #else
+        EmptyView()
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct SectionHeaderInteractionBridge: UIViewRepresentable {
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let rename: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    let delete: () -> Void
+    let setMenuPresented: (Bool) -> Void
+    let preview: AnyView
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isAccessibilityElement = false
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTap)))
+        view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        context.coordinator.update(self)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.update(self)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
+    }
+
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        private var canMoveUp = false
+        private var canMoveDown = false
+        private var toggle: () -> Void = {}
+        private var rename: () -> Void = {}
+        private var moveUp: () -> Void = {}
+        private var moveDown: () -> Void = {}
+        private var delete: () -> Void = {}
+        private var setMenuPresented: (Bool) -> Void = { _ in }
+        private var preview = AnyView(EmptyView())
+
+        func update(_ bridge: SectionHeaderInteractionBridge) {
+            canMoveUp = bridge.canMoveUp
+            canMoveDown = bridge.canMoveDown
+            toggle = bridge.toggle
+            rename = bridge.rename
+            moveUp = bridge.moveUp
+            moveDown = bridge.moveDown
+            delete = bridge.delete
+            setMenuPresented = bridge.setMenuPresented
+            preview = bridge.preview
+        }
+
+        @objc func didTap() {
+            toggle()
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+            setMenuPresented(true)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+            guard let animator else {
+                setMenuPresented(false)
+                return
+            }
+            let updateMenuPresented = setMenuPresented
+            animator.addCompletion {
+                updateMenuPresented(false)
+            }
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            let preview = preview
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: {
+                let controller = UIHostingController(rootView: preview)
+                controller.view.backgroundColor = .clear
+                controller.preferredContentSize = CGSize(width: 320, height: 44)
+                return controller
+            }, actionProvider: { [weak self] _ in
+                self?.menu()
+            })
+        }
+
+        private func menu() -> UIMenu {
+            let renameAction = action(title: String(localized: "Rename Section…"), systemImage: "pencil", handler: rename)
+            let moveUpAction = action(title: String(localized: "Move Up"), systemImage: "arrow.up", attributes: canMoveUp ? [] : .disabled, handler: moveUp)
+            let moveDownAction = action(title: String(localized: "Move Down"), systemImage: "arrow.down", attributes: canMoveDown ? [] : .disabled, handler: moveDown)
+            let deleteAction = action(title: String(localized: "Delete Section"), systemImage: "trash", attributes: .destructive, handler: delete)
+            let destructiveGroup = UIMenu(options: .displayInline, children: [deleteAction])
+            return UIMenu(children: [renameAction, moveUpAction, moveDownAction, destructiveGroup])
+        }
+
+        private func action(title: String, systemImage: String, attributes: UIAction.Attributes = [], handler: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: systemImage), attributes: attributes) { _ in
+                handler()
+            }
+        }
+    }
+}
+#endif
 
 #if os(macOS)
 private struct MacSidebarSectionHeader: View {
     @Environment(\.colorScheme) private var scheme
     let title: LocalizedStringKey
+    let collapsed: Bool
+    let accessibilityID: String
+    let toggle: () -> Void
 
     var body: some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(scheme == .dark ? Color.white.opacity(0.45) : Color.secondary)
+        Button {
+            withAnimation(.snappy(duration: 0.22)) {
+                toggle()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(scheme == .dark ? Color.white.opacity(0.45) : Color.secondary)
+                Spacer(minLength: 4)
+                Image(systemName: collapsed ? "chevron.forward" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(scheme == .dark ? Color.white.opacity(0.42) : Color.secondary)
+            }
             .padding(.horizontal, 10)
             .padding(.top, 6)
             .padding(.bottom, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityID)
     }
 }
 
@@ -1200,7 +1361,28 @@ struct FolderRow: View {
     }
 
     private var isExpandedOnMac: Bool {
-        app.expandedSidebarFolders.contains(node.path)
+        if isTopLevelSection {
+            return !app.listPreferences.collapsedHomeSections.contains(node.path)
+        }
+        return app.expandedSidebarFolders.contains(node.path)
+    }
+
+    private func toggleExpandedOnMac() {
+        if isTopLevelSection {
+            app.updateListPreferences { prefs in
+                if let index = prefs.collapsedHomeSections.firstIndex(of: node.path) {
+                    prefs.collapsedHomeSections.remove(at: index)
+                } else {
+                    prefs.collapsedHomeSections.append(node.path)
+                }
+            }
+            return
+        }
+        if app.expandedSidebarFolders.contains(node.path) {
+            app.expandedSidebarFolders.remove(node.path)
+        } else {
+            app.expandedSidebarFolders.insert(node.path)
+        }
     }
 
     private var isTopLevelSection: Bool {
@@ -1233,15 +1415,9 @@ struct FolderRow: View {
             count: node.totalCount,
             depth: depth,
             opensRoute: !isTopLevelSection,
-            hasChildren: !node.children.isEmpty,
+            hasChildren: !node.children.isEmpty || node.ownCount > 0,
             isExpanded: isExpandedOnMac,
-            onToggleExpand: {
-                if app.expandedSidebarFolders.contains(node.path) {
-                    app.expandedSidebarFolders.remove(node.path)
-                } else {
-                    app.expandedSidebarFolders.insert(node.path)
-                }
-            },
+            onToggleExpand: { toggleExpandedOnMac() },
             rowAccessibilityIdentifier: "folder.\(node.path)",
             moreButtonIdentifier: "folder.more.\(node.path)"
         ) {
@@ -1260,7 +1436,10 @@ struct FolderRow: View {
             allowsExternalFileDrop: !isTopLevelSection
         )
 
-        if isExpandedOnMac, !node.children.isEmpty {
+        if isExpandedOnMac, !node.children.isEmpty || node.ownCount > 0 {
+            if node.ownCount > 0 {
+                SectionRootNotesRow(node: node, depth: depth + 1)
+            }
             ForEach(node.children) { child in
                 FolderRow(node: child, depth: depth + 1)
             }

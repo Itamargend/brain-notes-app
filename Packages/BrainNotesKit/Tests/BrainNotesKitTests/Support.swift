@@ -44,6 +44,16 @@ final class Harness: @unchecked Sendable {
         (store, engine) = try Self.open(dir: dir, fake: fake, client: client, clock: clock, config: config, suspendSleep: suspendSleep)
     }
 
+    init(binaryFiles files: [(path: String, data: Data)], client: GitHubClient? = nil, config: SyncEngine.Config = Harness.fastConfig(), suspendSleep: Bool = false) throws {
+        fake = FakeGitHub(binaryFiles: files)
+        clock = TestClock()
+        self.client = client
+        self.config = config
+        self.suspendSleep = suspendSleep
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("bn-test-\(UUID().uuidString)", isDirectory: true)
+        (store, engine) = try Self.open(dir: dir, fake: fake, client: client, clock: clock, config: config, suspendSleep: suspendSleep)
+    }
+
     /// For HTTP tests: the client needs the fake before the harness exists.
     init(fake: FakeGitHub, client: GitHubClient) throws {
         self.fake = fake
@@ -104,6 +114,8 @@ final class Harness: @unchecked Sendable {
 
     func local(_ path: String) -> String? { (try? store.files.readText(path)) ?? nil }
 
+    func localData(_ path: String) -> Data? { (try? store.files.readData(path)) ?? nil }
+
     /// Local note files and their text, all of them.
     func allLocal() -> [(path: String, text: String)] {
         store.journal.allFiles().filter(\.local).compactMap { r in local(r.path).map { (r.path, $0) } }
@@ -122,7 +134,7 @@ final class Harness: @unchecked Sendable {
         ("_trash/old.md", "old\n"),
         (".obsidian/plugin.md", "hidden\n"),
         ("private/secret.md", "never here\n"),
-        ("assets/photo.png", "not a note\n"),
+        ("assets/photo.bin", "not a note\n"),
     ]
 }
 

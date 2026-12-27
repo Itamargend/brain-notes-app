@@ -75,7 +75,15 @@ public struct TreeEntry: Sendable, Equatable {
 }
 
 public struct TreeWrite: Sendable, Equatable {
-    public enum Change: Sendable, Equatable { case content(String), delete }
+    public enum Change: Sendable, Equatable {
+        /// UTF-8 text written inline in the tree call (the cheap path for Markdown).
+        case content(String)
+        /// Binary bytes. The client creates a blob first because GitHub tree entries cannot carry binary content inline.
+        case data(Data)
+        /// A blob already present in the repository, reused byte for byte (moves and attachment conflict copies).
+        case blob(sha: String)
+        case delete
+    }
     public var path: String
     public var change: Change
     public init(path: String, change: Change) { self.path = path; self.change = change }
@@ -104,14 +112,29 @@ public struct PathDate: Sendable, Equatable {
 public struct InitialFile: Sendable, Equatable {
     public var path: String
     public var content: String
+    /// Binary alternative to `content`; when present it wins. Used for the first attachment in an otherwise empty repository.
+    public var contentData: Data?
     public var message: String
     public var date: String
     public var authorName: String
     public var authorEmail: String
 
+    public var bytes: Data { contentData ?? Data(content.utf8) }
+
     public init(path: String, content: String, message: String, date: String, authorName: String, authorEmail: String) {
         self.path = path
         self.content = content
+        self.contentData = nil
+        self.message = message
+        self.date = date
+        self.authorName = authorName
+        self.authorEmail = authorEmail
+    }
+
+    public init(path: String, data: Data, message: String, date: String, authorName: String, authorEmail: String) {
+        self.path = path
+        self.content = ""
+        self.contentData = data
         self.message = message
         self.date = date
         self.authorName = authorName

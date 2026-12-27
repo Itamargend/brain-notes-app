@@ -27,11 +27,13 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var spotlightIndexingEnabled: Bool
     /// Automatically move ticked checklist items (`- [x]`) to the bottom of their list (ON by default, matching Apple Notes).
     public var autoSortCheckedTasks: Bool
-    /// Home screen (iPhone): top-level sections currently collapsed by the user.
+    /// Home screen: the whole folders area collapsed (currently the macOS sidebar; OFF by default).
+    public var homeFoldersCollapsed: Bool
+    /// Home screen: top-level sections currently collapsed by the user.
     public var collapsedHomeSections: [String]
-    /// Home screen (iPhone): explicit top-level section order from Edit mode or Move Up / Move Down.
+    /// Home screen: explicit top-level section order from Edit mode or Move Up / Move Down.
     public var homeSectionOrder: [String]
-    /// Home screen (iPhone): explicit folder order inside the home list (folder paths).
+    /// Home screen: explicit folder order inside the home list (folder paths).
     public var homeFolderOrder: [String]
 
     public init(
@@ -43,6 +45,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         hideWhenInactive: Bool = false,
         spotlightIndexingEnabled: Bool = false,
         autoSortCheckedTasks: Bool = true,
+        homeFoldersCollapsed: Bool = false,
         collapsedHomeSections: [String] = [],
         homeSectionOrder: [String] = [],
         homeFolderOrder: [String] = []
@@ -55,6 +58,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         self.hideWhenInactive = hideWhenInactive
         self.spotlightIndexingEnabled = spotlightIndexingEnabled
         self.autoSortCheckedTasks = autoSortCheckedTasks
+        self.homeFoldersCollapsed = homeFoldersCollapsed
         self.collapsedHomeSections = collapsedHomeSections
         self.homeSectionOrder = homeSectionOrder
         self.homeFolderOrder = homeFolderOrder
@@ -70,6 +74,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
         hideWhenInactive = try c.decodeIfPresent(Bool.self, forKey: .hideWhenInactive) ?? false
         spotlightIndexingEnabled = try c.decodeIfPresent(Bool.self, forKey: .spotlightIndexingEnabled) ?? false
         autoSortCheckedTasks = try c.decodeIfPresent(Bool.self, forKey: .autoSortCheckedTasks) ?? true
+        homeFoldersCollapsed = try c.decodeIfPresent(Bool.self, forKey: .homeFoldersCollapsed) ?? false
         collapsedHomeSections = try c.decodeIfPresent([String].self, forKey: .collapsedHomeSections) ?? []
         homeSectionOrder = try c.decodeIfPresent([String].self, forKey: .homeSectionOrder) ?? []
         homeFolderOrder = try c.decodeIfPresent([String].self, forKey: .homeFolderOrder) ?? []

@@ -85,6 +85,7 @@ import Testing
         let legacyJSON = Data("{\"sortBy\":\"defaultEdited\",\"newestFirst\":true,\"titleAscending\":true,\"groupByDate\":true}".utf8)
         let decodedLegacy = try JSONDecoder().decode(ListPreferences.self, from: legacyJSON)
         #expect(decodedLegacy.autoSortCheckedTasks == true)
+        #expect(decodedLegacy.homeFoldersCollapsed == false)
         #expect(decodedLegacy.collapsedHomeSections == [])
         #expect(decodedLegacy.homeSectionOrder == [])
         #expect(decodedLegacy.homeFolderOrder == [])
@@ -92,12 +93,14 @@ import Testing
         // Explicit `false` and home-section state round-trip cleanly.
         var custom = ListPreferences()
         custom.autoSortCheckedTasks = false
+        custom.homeFoldersCollapsed = true
         custom.collapsedHomeSections = ["_work"]
         custom.homeSectionOrder = ["_work", "_life"]
         custom.homeFolderOrder = ["_work/Admin", "_life/Trips"]
         let encoded = try JSONEncoder().encode(custom)
         let decoded = try JSONDecoder().decode(ListPreferences.self, from: encoded)
         #expect(decoded.autoSortCheckedTasks == false)
+        #expect(decoded.homeFoldersCollapsed == true)
         #expect(decoded.collapsedHomeSections == ["_work"])
         #expect(decoded.homeSectionOrder == ["_work", "_life"])
         #expect(decoded.homeFolderOrder == ["_work/Admin", "_life/Trips"])

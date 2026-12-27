@@ -573,6 +573,7 @@ import Testing
         let prefsStore = FileListPreferencesStore(store: s)
         #expect(ListPreferences().hideWhenInactive == false)
         var custom = ListPreferences(sortBy: .title, newestFirst: false, titleAscending: false, groupByDate: false, pinnedCollapsed: true, hideWhenInactive: true)
+        custom.homeFoldersCollapsed = true
         custom.collapsedHomeSections = ["_work"]
         custom.homeSectionOrder = ["_work"]
         prefsStore.save(custom)

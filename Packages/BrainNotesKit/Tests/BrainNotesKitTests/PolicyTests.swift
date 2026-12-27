@@ -490,7 +490,8 @@ import Testing
         #expect(!PathPolicy.isSyncable("private/a.md"))
         #expect(!PathPolicy.isSyncable("Private/a.md"))
         #expect(!PathPolicy.isSyncable("_capture/a.md"))
-        #expect(!PathPolicy.isSyncable("notes/a.png"))
+        #expect(PathPolicy.isSyncable("notes/a.png"))
+        #expect(!PathPolicy.isVisible("notes/a.png"))
         #expect(!PathPolicy.isSyncable("notes/a\u{200B}b.md"))
 
         #expect(PathPolicy.isVisible("notes/a.md"))

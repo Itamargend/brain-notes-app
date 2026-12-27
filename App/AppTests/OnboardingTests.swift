@@ -3327,10 +3327,10 @@ final class SignInFlowTests: XCTestCase {
     }
 }
 
-/// B7-3: when the privacy cover hides the window, on iPhone and on a Mac.
+/// B7-3: when the privacy cover hides the window on a Mac; this fork leaves iOS visible.
 @MainActor
 final class PrivacyCoverTests: XCTestCase {
-    func testIOSNeverCoversOnLeavingActive() {
+    func testIOSDoesNotCoverInThisFork() {
         for showsNotes in [true, false] {
             for unfocused in [true, false] {
                 XCTAssertFalse(PrivacyCoverPolicy.covers(isMac: false, phase: .active, macSettledUnfocused: unfocused, showsNoteContent: showsNotes))
@@ -3406,7 +3406,7 @@ final class PrivacyCoverTests: XCTestCase {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/BrainNotesApp.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertFalse(source.contains("PrivacyCoverPolicy.covers(isMac: false, phase: scenePhase"), "iOS no longer covers on leaving .active")
+        XCTAssertTrue(source.contains("PrivacyCoverPolicy.covers(isMac: false, phase: scenePhase"), "iOS policy hook stays explicit")
         XCTAssertTrue(source.contains("macSettledUnfocused: macFocus.settledUnfocused"), "Mac covers on lost focus")
         XCTAssertTrue(source.contains("showsNoteContent: app.showsNoteContentForPrivacyCover"), "only note content")
         XCTAssertTrue(source.contains("hideWhenInactive: app.listPreferences.hideWhenInactive"), "opt-in privacy toggle wired")
