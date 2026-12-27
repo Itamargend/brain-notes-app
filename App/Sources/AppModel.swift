@@ -204,6 +204,7 @@ final class AppModel {
     private(set) var isSwitchingRepositories = false
     var isPresentingRepoPicker = false
     var isPresentingQuickSwitcher = false
+    var agentSetupSheet: AgentSetupSheet?
     private(set) var awaitingInstallAfterCreate = false
     private(set) var repoSelectionAutoSelect = false
     /// "Use a different account" was chosen: for the rest of this onboarding run the sign-in, access and create-notes
@@ -903,6 +904,7 @@ final class AppModel {
         isSwitchingRepositories = false
         isPresentingRepoPicker = false
         isPresentingQuickSwitcher = false
+        agentSetupSheet = nil
         activeAccessMode = nil
         activeAccessBaseline = nil
         initialGrantBaseline = nil
@@ -2155,6 +2157,9 @@ final class AppModel {
             defaults.set(true, forKey: Self.onboardedKey)
             onboardingLog.info("notes opened, first sync in the background")
             phase = .ready
+            if !fromSettingsSwitch && !opened.isDemo {
+                agentSetupSheet = AgentSetupSheet(repoSlug: opened.repo.slug)
+            }
             await opened.engine.start()
         } catch SelectionVerificationError.publicRepo, RepoTarget.GuardError.publicRepo {
             onboardingLog.error("repository selection failed: public")
