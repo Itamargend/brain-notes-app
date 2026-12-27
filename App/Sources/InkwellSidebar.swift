@@ -27,71 +27,75 @@ struct InkwellSidebarContainer<Content: View>: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let height = proxy.size.height
-            let topInset = proxy.safeAreaInsets.top
-            let bottomInset = proxy.safeAreaInsets.bottom
-            let contentHeight = max(height - topInset - bottomInset, 0)
-            let sidebarWidth = width * 0.84
-            let progress = clamped(openProgress)
-            let cornerRadius = 55 * progress
+        GeometryReader { safeProxy in
+            let sidebarTopInset = safeProxy.safeAreaInsets.top
 
-            ZStack(alignment: .leading) {
-                InkwellSidebarView(topInset: topInset, close: closeSidebar)
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .allowsHitTesting(progress > 0)
-                    .gesture(closeDragGesture(width: sidebarWidth))
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let height = proxy.size.height
+                let topInset = proxy.safeAreaInsets.top
+                let bottomInset = proxy.safeAreaInsets.bottom
+                let contentHeight = max(height - topInset - bottomInset, 0)
+                let sidebarWidth = width * 0.84
+                let progress = clamped(openProgress)
+                let cornerRadius = 55 * progress
 
-                ZStack {
-                    content
-                        .frame(width: width, height: contentHeight)
-                        .padding(.top, topInset)
-                        .padding(.bottom, bottomInset)
-                        .frame(width: width, height: height, alignment: .top)
-                        .allowsHitTesting(progress == 0)
-
-                    if progress > 0 {
-                        ZStack {
-                            Color.black.opacity(0.14 * progress)
-
-                            if colorScheme == .dark {
-                                Color(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0)
-                                    .opacity(progress)
-                                    .blendMode(.lighten)
-                            }
-                        }
-                        .contentShape(Rectangle())
+                ZStack(alignment: .leading) {
+                    InkwellSidebarView(topInset: sidebarTopInset, close: closeSidebar)
+                        .frame(width: sidebarWidth)
+                        .frame(maxHeight: .infinity)
+                        .allowsHitTesting(progress > 0)
                         .gesture(closeDragGesture(width: sidebarWidth))
-                        .onTapGesture(perform: closeSidebar)
+
+                    ZStack {
+                        content
+                            .frame(width: width, height: contentHeight)
+                            .padding(.top, topInset)
+                            .padding(.bottom, bottomInset)
+                            .frame(width: width, height: height, alignment: .top)
+                            .allowsHitTesting(progress == 0)
+
+                        if progress > 0 {
+                            ZStack {
+                                Color.black.opacity(0.14 * progress)
+
+                                if colorScheme == .dark {
+                                    Color(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0)
+                                        .opacity(progress)
+                                        .blendMode(.lighten)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .gesture(closeDragGesture(width: sidebarWidth))
+                            .onTapGesture(perform: closeSidebar)
+                        }
                     }
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay {
+                        if colorScheme == .dark {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.12 * progress), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .offset(x: sidebarWidth * progress)
+                    .shadow(color: .black.opacity(0.28 * progress), radius: 18, x: -10, y: 0)
                 }
                 .frame(width: width, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay {
-                    if colorScheme == .dark {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12 * progress), lineWidth: 0.75)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .offset(x: sidebarWidth * progress)
-                .shadow(color: .black.opacity(0.28 * progress), radius: 18, x: -10, y: 0)
+                .clipped()
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: !isOpen && isAtRoot ? 12 : 10_000)
+                        .onChanged { updateOpenDrag($0, width: sidebarWidth) }
+                        .onEnded { finishOpenDrag($0, width: sidebarWidth) }
+                )
             }
-            .frame(width: width, height: height)
-            .clipped()
-            .simultaneousGesture(
-                DragGesture(minimumDistance: !isOpen && isAtRoot ? 12 : 10_000)
-                    .onChanged { updateOpenDrag($0, width: sidebarWidth) }
-                    .onEnded { finishOpenDrag($0, width: sidebarWidth) }
-            )
-        }
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .environment(\.inkwellOpenSidebar, openSidebar)
-        .onChange(of: isAtRoot) { _, atRoot in
-            if !atRoot {
-                closeSidebar()
+            .ignoresSafeArea(.container, edges: [.top, .bottom])
+            .environment(\.inkwellOpenSidebar, openSidebar)
+            .onChange(of: isAtRoot) { _, atRoot in
+                if !atRoot {
+                    closeSidebar()
+                }
             }
         }
     }
