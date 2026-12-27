@@ -88,7 +88,7 @@ public struct LinkResolver: Sendable {
         if rawSegments.contains("..") { return nil }
 
         func visible(_ candidate: String?) -> String? {
-            guard let candidate, PathPolicy.isVisible(candidate), !FolderPlaceholder.isPlaceholder(candidate) else {
+            guard let candidate, PathPolicy.isLinkable(candidate), !FolderPlaceholder.isPlaceholder(candidate) else {
                 return nil
             }
             return candidate

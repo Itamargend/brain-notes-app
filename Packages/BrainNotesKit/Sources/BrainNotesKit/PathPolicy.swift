@@ -20,17 +20,31 @@ public enum PolicyViolation: Error, Equatable, Sendable {
 /// Local path policy: what the app stores, shows and may commit. Wraps the BrainMerge rules
 /// (`checkPath`, `PathIndex`) and adds the secret check and display rules.
 public enum PathPolicy {
-    /// Stored on the device. Anything else (dot folders, `private/`, `_capture/`, non-`.md`) is never downloaded.
+    /// Stored on the device and committed to GitHub: Markdown notes, plus supported image/PDF attachments.
+    /// Anything else (dot folders, `private/`, `_capture/`, other file types) is never downloaded.
     public static func isSyncable(_ path: String) -> Bool {
-        checkPath(path) == nil
+        if AttachmentPolicy.isAttachment(path) { return AttachmentPolicy.check(path: path) == nil }
+        return checkPath(path) == nil
     }
 
-    /// Shown in lists and search: syncable, and no folder starting with `_` except a top-level `_inbox`.
+    /// Shown in note lists and search: a syncable Markdown note, and no folder starting with `_` except a top-level `_inbox`.
+    /// Attachments sync and can be linked to, but they are not notes and never appear as note rows.
     ///
     /// The inbox is matched by clash key, not bytes: new notes, captures and conflict copies take the spelling
     /// GitHub already has (`PathIndex.respell`), so a repo with `_Inbox/` gets them there, and they must show.
     public static func isVisible(_ path: String) -> Bool {
+        guard !AttachmentPolicy.isAttachment(path), isSyncable(path) else { return false }
+        return hasVisibleFolders(path)
+    }
+
+    /// A note or attachment that a link inside a note may open. Hidden/trash files can exist in the repository,
+    /// but links do not surface them as ordinary content.
+    public static func isLinkable(_ path: String) -> Bool {
         guard isSyncable(path) else { return false }
+        return hasVisibleFolders(path)
+    }
+
+    private static func hasVisibleFolders(_ path: String) -> Bool {
         let folders = path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
         for (i, seg) in folders.enumerated() where seg.utf8.first == UInt8(ascii: "_") {
             if !(i == 0 && isInbox(String(seg))) { return false }

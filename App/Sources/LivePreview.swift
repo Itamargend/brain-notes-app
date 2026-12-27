@@ -46,6 +46,8 @@ final class LineDecoration: NSObject {
         case headingDisclosure(collapsed: Bool)
         /// A paragraph inside a collapsed heading section: zero height, skipped in drawing (bytes stay untouched).
         case foldedLine
+        /// A standalone image/PDF embed whose source stays in the note while a native attachment block draws over it.
+        case attachmentAnchor
     }
 
     let kind: Kind
@@ -77,7 +79,7 @@ final class LineDecoration: NSObject {
     var isTable: Bool { kind == .tableAnchor || kind == .tableHidden }
 
     /// Any paragraph whose text is hidden from TextKit drawing (tables and folded heading bodies).
-    var isHiddenLine: Bool { isTable || kind == .foldedLine }
+    var isHiddenLine: Bool { isTable || kind == .foldedLine || kind == .attachmentAnchor }
 }
 
 enum LivePreviewMetrics {
@@ -170,11 +172,21 @@ enum MarkdownStyler {
         var height: CGFloat
     }
 
+    /// A standalone image/PDF embed of the note, as the styling and the native block over it see it.
+    struct AttachmentSpan: Equatable {
+        var range: NSRange
+        var embed: AttachmentEmbed
+        /// What its paragraph reserves for the native block.
+        var height: CGFloat
+    }
+
     /// What styling needs from outside the paragraph.
     struct Context {
         var fences = FencedCode()
         /// Always hidden, focus or not, VoiceOver or not: a table is only ever its grid.
         var tables: [TableSpan] = []
+        /// Standalone attachment embeds, hidden the same way: the visual block is native and the bytes stay Markdown.
+        var attachments: [AttachmentSpan] = []
         /// Tracked for caret changes; syntax marks stay hidden whenever `hidesMarks` is on (Apple Notes WYSIWYG).
         var revealed: NSRange?
         /// Off while VoiceOver runs: what it reads and where the caret stops are then what is on screen.
@@ -562,6 +574,7 @@ enum MarkdownStyler {
             applySpans(of: line, units: units, marks: marks, level: line.headingLevel, to: storage, at: paragraph.location, shown: shown, palette: palette)
         }
         hideTables(storage, in: whole, context: context, palette: palette)
+        hideAttachments(storage, in: whole, context: context, palette: palette)
         storage.endEditing()
     }
 
@@ -727,7 +740,35 @@ enum MarkdownStyler {
         }
     }
 
-    /// What the styling reserves for a table when no grid has said yet.
+    /// An attachment embed's one source line reserves exactly the room its native block needs. The bytes remain in the
+    /// storage, but they never draw: the block view is the representation, just as a grid is the representation of a table.
+    private static func hideAttachments(_ storage: NSTextStorage, in whole: NSRange, context: Context, palette: Palette) {
+        guard !context.attachments.isEmpty else { return }
+        for span in context.attachments {
+            if context.isFolded(span.range.location) { continue }
+            let touched = NSIntersectionRange(span.range, whole)
+            guard touched.length > 0 else { continue }
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byClipping
+            style.minimumLineHeight = span.height
+            style.maximumLineHeight = span.height
+            style.paragraphSpacing = 0
+            storage.setAttributes([
+                .font: palette.hidden,
+                .foregroundColor: PlatformColor.clear,
+                .bnHiddenMark: true,
+                .paragraphStyle: style,
+                .bnLineDecoration: LineDecoration(kind: .attachmentAnchor, rightToLeft: false, lead: 0),
+            ], range: touched)
+        }
+    }
+
+    /// What the styling reserves for an embed before its media has reported dimensions.
+    static func estimatedAttachmentHeight(_ embed: AttachmentEmbed, scale: CGFloat = 1.0) -> CGFloat {
+        let base: CGFloat = embed.kind == .pdf ? 380 : 280
+        return ceil(base * scale + 44)
+    }
+
     static func estimatedTableHeight(_ table: MarkdownTable, scale: CGFloat = 1.0) -> CGFloat {
         let body = scaledFont(PlatformFont.preferredFont(forTextStyle: .body), by: scale)
         let row = ceil(lineHeight(of: body)) + 2 * TableGridMetrics.cellPaddingY
@@ -882,7 +923,7 @@ final class MarkdownLayoutFragment: NSTextLayoutFragment {
             let slotWidth = LivePreviewMetrics.headingDisclosureSlot(scale: scale)
             let slot = markerSlot(lead: 0, rightToLeft: decoration.rightToLeft, scale: scale, slotWidth: slotWidth)
             drawHeadingDisclosure(collapsed: collapsed, rightToLeft: decoration.rightToLeft, scale: scale, in: slot, context: context)
-        case .tableAnchor, .tableHidden, .foldedLine:
+        case .tableAnchor, .tableHidden, .foldedLine, .attachmentAnchor:
             break
         }
     }
@@ -1016,11 +1057,16 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
     private var previousCaret: Int?
     /// How tall a table's grid is, given its place among the tables. Set by the editor's grid.
     var tableHeight: ((MarkdownTable, Int) -> CGFloat)?
+    var attachmentHeight: ((AttachmentEmbed, Int) -> CGFloat)?
     /// A table is being typed by hand, as the caret is on its lines: it stays text until the caret leaves them. `|---|-` is
     /// a valid delimiter row well before `|---|---|` is finished, and what comes next must go on being typed there.
     private var isTypingATable = false
+    /// A caret on an embed's source line keeps that line editable Markdown instead of a native block.
+    private var caretIsOnAnAttachment = false
     /// The list of tables changed since the editor's grid last looked.
     private var tablesDidChange = false
+    /// The list of standalone attachment embeds changed since the editor's overlay last looked.
+    private var attachmentsDidChange = false
     /// Whether this note has at least one collapsible section heading (`##`..`######`, or `#` below the title).
     var hasFoldableHeadings: Bool { context.hidesMarks && context.headingSections.contains(where: \.isFoldable) }
     var hasCollapsedHeadings: Bool { context.hidesMarks && !context.collapsedHeadings.isEmpty }
@@ -1059,6 +1105,9 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         context.revealed = wanted(selection, focused: focused)
         isTypingATable = false
         context.tables = scannedTables()
+        let attachmentCaret = focused && selection.length == 0 ? selection.location : nil
+        caretIsOnAnAttachment = caretIsInsideAttachmentEmbed(attachmentCaret)
+        context.attachments = scannedAttachments(caret: attachmentCaret)
         restyleAll()
     }
 
@@ -1142,7 +1191,78 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         return ranges
     }
 
-    /// The grids changed size, with no change to the text: their first lines take the new heights. No edit reaches the
+    /// Every standalone attachment embed in document order. Lines inside fenced code and interactive table source stay text;
+    /// the one line holding the caret does too, so its target and width remain editable Markdown.
+    private func scannedAttachments(caret: Int? = nil) -> [MarkdownStyler.AttachmentSpan] {
+        var out: [MarkdownStyler.AttachmentSpan] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byParagraphs, .substringNotRequired]) { [self] _, contents, enclosing, _ in
+            guard contents.length > 0, self.context.fences.role(ofParagraphAt: contents.location) == .none else { return }
+            if self.context.tables.contains(where: { NSIntersectionRange($0.range, enclosing).length > 0 }) { return }
+            var units = [UInt16](repeating: 0, count: contents.length)
+            self.ns.getCharacters(&units, range: contents)
+            let paragraph = String(decoding: units, as: UTF16.self)
+            guard let embed = AttachmentMarkdown.standaloneEmbed(paragraph) else { return }
+            if let caret, self.holdsCaret(enclosing, caret) { return }
+            let height = self.attachmentHeight?(embed, out.count) ?? MarkdownStyler.estimatedAttachmentHeight(embed, scale: self.context.zoomScale)
+            out.append(MarkdownStyler.AttachmentSpan(range: enclosing, embed: embed, height: height))
+        }
+        return out
+    }
+
+    /// Whether the caret's own paragraph is a standalone attachment embed, independent of whether it is currently hidden.
+    private func caretIsInsideAttachmentEmbed(_ caret: Int?) -> Bool {
+        guard let caret, caret <= ns.length else { return false }
+        let paragraphRange = ns.paragraphRange(for: NSRange(location: min(caret, ns.length), length: 0))
+        guard context.fences.role(ofParagraphAt: paragraphRange.location) == .none else { return false }
+        var start = 0, contentsEnd = 0
+        ns.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: min(caret, ns.length), length: 0))
+        guard contentsEnd >= start else { return false }
+        return AttachmentMarkdown.standaloneEmbed(ns.substring(with: NSRange(location: start, length: contentsEnd - start))) != nil
+    }
+
+    /// Looks for embeds again after an edit. As with tables, only appearances, disappearances and height changes need a restyle.
+    private func rescanAttachments(caret: Int? = nil) -> [NSRange] {
+        let old = context.attachments
+        let fresh = scannedAttachments(caret: caret)
+        context.attachments = fresh
+        guard old != fresh else { return [] }
+        attachmentsDidChange = true
+        var ranges: [NSRange] = []
+        for attachment in old where !fresh.contains(where: { $0.range.location == attachment.range.location }) {
+            ranges.append(attachment.range)
+        }
+        for attachment in fresh {
+            guard let was = old.first(where: { $0.range.location == attachment.range.location }) else {
+                ranges.append(attachment.range)
+                continue
+            }
+            if was.embed != attachment.embed {
+                ranges.append(NSUnionRange(was.range, attachment.range))
+            } else if was.height != attachment.height {
+                ranges.append(NSRange(location: attachment.range.location, length: 1))
+            }
+        }
+        return ranges
+    }
+
+    /// Whether the list of embeds changed since this was last asked, and so the blocks have to catch up.
+    func takeAttachmentsChange() -> Bool {
+        defer { attachmentsDidChange = false }
+        return attachmentsDidChange
+    }
+
+    /// Attachment media changed size or availability, with no change to the text: their hidden lines take the new heights.
+    func refreshAttachmentHeights() {
+        var changed: [NSRange] = []
+        for (index, span) in context.attachments.enumerated() {
+            let height = attachmentHeight?(span.embed, index) ?? span.height
+            guard height != span.height else { continue }
+            context.attachments[index].height = height
+            changed.append(NSRange(location: span.range.location, length: 1))
+        }
+        for range in changed { MarkdownStyler.style(storage, in: range, context: context) }
+    }
+
     /// file from this.
     func refreshTableHeights() {
         var changed: [NSRange] = []
@@ -1165,6 +1285,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         context.hidesMarks = hides
         context.foldedRanges = hides ? HeadingSections.foldedRanges(collapsedStarts: context.collapsedHeadings, in: context.headingSections) : []
         if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
         restyleAll()
     }
 
@@ -1194,6 +1315,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         context.collapsedHeadings = restored
         context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: restored, in: context.headingSections)
         if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
         restyleAll()
     }
 
@@ -1231,6 +1353,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         let affected = NSUnionRange(section.headingRange, section.bodyRange)
         MarkdownStyler.style(storage, in: affected, context: context)
         if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
 
         var adjusted: NSRange?
         if willCollapse, section.bodyRange.length > 0, currentSelection.location != NSNotFound {
@@ -1252,6 +1375,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         context.collapsedHeadings.removeAll()
         context.foldedRanges = []
         if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
         restyleAll()
         return true
     }
@@ -1266,6 +1390,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         context.collapsedHeadings = all
         context.foldedRanges = HeadingSections.foldedRanges(collapsedStarts: all, in: context.headingSections)
         if !context.tables.isEmpty { tablesDidChange = true }
+        if !context.attachments.isEmpty { attachmentsDidChange = true }
 
         var adjusted: NSRange?
         if currentSelection.location != NSNotFound {
@@ -1315,6 +1440,7 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
         }
         if let revealed = context.revealed { context.revealed = Self.moved(revealed, edited: edited, delta: delta) }
         for i in context.tables.indices { context.tables[i].range = Self.moved(context.tables[i].range, edited: edited, delta: delta) }
+        for i in context.attachments.indices { context.attachments[i].range = Self.moved(context.attachments[i].range, edited: edited, delta: delta) }
         dirty = dirty.map { Self.moved($0, edited: edited, delta: delta) }.map { NSUnionRange($0, edited) } ?? edited
     }
 
@@ -1396,13 +1522,22 @@ final class LivePreview: NSObject, NSTextStorageDelegate {
             headingChangeRanges.append(contentsOf: oldFolded)
             headingChangeRanges.append(contentsOf: newFolded)
             if !context.tables.isEmpty { tablesDidChange = true }
+            if !context.attachments.isEmpty { attachmentsDidChange = true }
         }
         if all {
             context.tables = scannedTables(caret: caret, isTyping: isTyping)
+            caretIsOnAnAttachment = caretIsInsideAttachmentEmbed(caret)
+            context.attachments = scannedAttachments(caret: caret)
             tablesDidChange = true
+            attachmentsDidChange = true
             return restyleAll()
         }
         var ranges: [NSRange] = edited != nil || isTypingATable ? rescanTables(caret: caret, isTyping: isTyping) : []
+        let attachmentCaret = caretIsInsideAttachmentEmbed(caret)
+        if edited != nil || isTypingATable || attachmentCaret != caretIsOnAnAttachment || attachmentCaret {
+            ranges.append(contentsOf: rescanAttachments(caret: caret))
+        }
+        caretIsOnAnAttachment = attachmentCaret
         ranges.append(contentsOf: headingChangeRanges)
         // One character more: a line ending typed into a line leaves the rest of it on a new line, with its old look.
         if let edited { ranges.append(NSRange(location: edited.location, length: edited.length + 1)) }

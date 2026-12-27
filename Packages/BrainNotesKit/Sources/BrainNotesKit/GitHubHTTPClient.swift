@@ -379,16 +379,32 @@ public struct GitHubHTTPClient: GitHubClient {
     }
 
     public func createTree(baseTree: String, writes: [TreeWrite]) async throws -> String {
-        let entries: [[String: Any]] = writes.map { w in
+        var entries: [[String: Any]] = []
+        entries.reserveCapacity(writes.count)
+        for w in writes {
             var e: [String: Any] = ["path": w.path, "mode": "100644", "type": "blob"]
             switch w.change {
-            case let .content(text): e["content"] = text
-            case .delete: e["sha"] = NSNull()
+            case let .content(text):
+                e["content"] = text
+            case let .data(data):
+                e["sha"] = try await createBlob(data)
+            case let .blob(sha):
+                e["sha"] = try Self.checkedSha(sha)
+            case .delete:
+                e["sha"] = NSNull()
             }
-            return e
+            entries.append(e)
         }
         let o = try await postJSON(repoPath("git/trees"), ["base_tree": try Self.checkedSha(baseTree), "tree": entries] as [String: Any])
         guard let sha = o["sha"] as? String else { throw GitHubError.badResponse("tree") }
+        return sha
+    }
+
+    /// Creates one binary/text blob and verifies the id GitHub gives back before a tree points at it.
+    private func createBlob(_ data: Data) async throws -> String {
+        let o = try await postJSON(repoPath("git/blobs"), ["content": data.base64EncodedString(), "encoding": "base64"])
+        guard let sha = o["sha"] as? String else { throw GitHubError.badResponse("blob-create") }
+        guard sha == GitBlob.sha(data) else { throw GitHubError.badResponse("blob hash") }
         return sha
     }
 
@@ -426,7 +442,7 @@ public struct GitHubHTTPClient: GitHubClient {
         // `sha` is omitted on purpose: Contents API creates only a brand-new file and never overwrites an existing one.
         let body: [String: Any] = [
             "message": file.message,
-            "content": Data(file.content.utf8).base64EncodedString(),
+            "content": file.bytes.base64EncodedString(),
             "branch": repo.defaultBranch,
             "author": person,
             "committer": person,

@@ -270,12 +270,14 @@ import Testing
         #expect(blocks.map(\.text) == ["**Shana", "b", "c", "d", "#tag", "e", "#"])
         #expect(blocks[0].kind == .task(done: false, indent: 0))
         #expect(MarkdownBlock.parse("- [ ] # \u{200F}a\n").first?.isRightToLeft == true)
+        #if canImport(Darwin)
         let bold = NoteText.inlineMarkdown("**Shana")
         #expect(String(bold.characters) == "Shana")
         #expect(bold.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
         #expect(String(NoteText.inlineMarkdown("**Shana  ").characters) == "Shana")
         #expect(String(NoteText.inlineMarkdown("2**n").characters) == "2**n", "not a pair")
         #expect(String(NoteText.inlineMarkdown("**a** b").characters) == "a b")
+        #endif
         #expect(NoteText.title(of: "- [ ] # **Shana\n", path: "a.md") == "Shana")
         #expect(PathPolicy.fileName(fromFirstLine: "- [ ] # **Shana") == "Shana")
     }

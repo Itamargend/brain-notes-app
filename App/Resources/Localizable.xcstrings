@@ -617,6 +617,22 @@
         }
       }
     },
+    "%lld pages": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pages"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⁦%lld⁩ עמודים"
+          }
+        }
+      }
+    },
     "%lld unsynced": {
       "localizations": {
         "en": {
@@ -669,6 +685,22 @@
         }
       }
     },
+    "%lld × %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld × %lld"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⁦%1$lld × %2$lld⁩"
+          }
+        }
+      }
+    },
     "0 min": {
       "localizations": {
         "en": {
@@ -697,6 +729,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "אזכור מקושר אחד"
+          }
+        }
+      }
+    },
+    "1 page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 page"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "עמוד אחד"
           }
         }
       }
@@ -1081,6 +1129,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "מבקש קוד מ-GitHub…"
+          }
+        }
+      }
+    },
+    "Attachment Could Not Be Inserted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachment Could Not Be Inserted"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן להוסיף את הקובץ המצורף"
+          }
+        }
+      }
+    },
+    "Attachment not found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachment not found"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הקובץ המצורף לא נמצא"
           }
         }
       }
@@ -1597,6 +1677,22 @@
         }
       }
     },
+    "Choose File": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose File"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בחירת קובץ"
+          }
+        }
+      }
+    },
     "Choose Notes": {
       "localizations": {
         "en": {
@@ -1977,6 +2073,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "התחברות ל-GitHub"
+          }
+        }
+      }
+    },
+    "Connect your notes repository before inserting attachments.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect your notes repository before inserting attachments."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש לחבר את מאגר הפתקים לפני הוספת קבצים מצורפים."
           }
         }
       }
@@ -3025,6 +3137,22 @@
         }
       }
     },
+    "Double-tap to open": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-tap to open"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש להקיש פעמיים כדי לפתוח"
+          }
+        }
+      }
+    },
     "Downloading notes": {
       "localizations": {
         "en": {
@@ -3813,6 +3941,38 @@
         }
       }
     },
+    "Image attachment %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image attachment %@"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תמונה מצורפת ⁦%@⁩"
+          }
+        }
+      }
+    },
+    "Images and PDFs are stored in the attachments folder in your notes repository.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Images and PDFs are stored in the attachments folder in your notes repository."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תמונות וקובצי PDF נשמרים בתיקיית attachments במאגר הפתקים שלך."
+          }
+        }
+      }
+    },
     "Imported %lld notes": {
       "localizations": {
         "en": {
@@ -3925,6 +4085,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "ממפתח %1$lld מתוך %2$lld"
+          }
+        }
+      }
+    },
+    "Insert Attachment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert Attachment"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הוספת קובץ מצורף"
+          }
+        }
+      }
+    },
+    "It may not have synced to this device yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may not have synced to this device yet."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ייתכן שהוא עוד לא סונכרן למכשיר הזה."
           }
         }
       }
@@ -4117,6 +4309,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "הקישור הועתק"
+          }
+        }
+      }
+    },
+    "Loading…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "טוען…"
           }
         }
       }
@@ -5213,6 +5421,22 @@
         }
       }
     },
+    "Only images and PDFs can be inserted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only images and PDFs can be inserted."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אפשר להוסיף רק תמונות וקובצי PDF."
+          }
+        }
+      }
+    },
     "Only in this version": {
       "localizations": {
         "en": {
@@ -5289,6 +5513,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "פתיחת ההגדרות"
+          }
+        }
+      }
+    },
+    "Open attachment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open attachment"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתיחת קובץ מצורף"
           }
         }
       }
@@ -5421,6 +5661,22 @@
         }
       }
     },
+    "PDF attachment %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF attachment %@"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קובץ PDF מצורף ⁦%@⁩"
+          }
+        }
+      }
+    },
     "Paste the code if it isn’t there already, then tap **Authorize**.": {
       "localizations": {
         "en": {
@@ -5465,6 +5721,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "השהיית סנכרון"
+          }
+        }
+      }
+    },
+    "Photo Library": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo Library"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ספריית התמונות"
           }
         }
       }
@@ -7337,6 +7609,22 @@
         }
       }
     },
+    "The bytes are still kept in your repository.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The bytes are still kept in your repository."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הבתים של הקובץ עדיין נשמרים במאגר שלך."
+          }
+        }
+      }
+    },
     "The history on GitHub changed. Sync stopped, and your notes are untouched.": {
       "localizations": {
         "en": {
@@ -7433,6 +7721,22 @@
         }
       }
     },
+    "This attachment is too large. The limit is 64 MB.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This attachment is too large. The limit is 64 MB."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הקובץ המצורף גדול מדי. המגבלה היא ⁦64 MB⁩."
+          }
+        }
+      }
+    },
     "This can't be undone.": {
       "localizations": {
         "en": {
@@ -7461,6 +7765,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "תוקף הקוד פג."
+          }
+        }
+      }
+    },
+    "This file cannot be shown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file cannot be shown"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן להציג את הקובץ הזה"
           }
         }
       }
@@ -7621,6 +7941,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מאגר הפתקים הזה הוא ציבורי, ולכן כל אחד באינטרנט יכול לקרוא אותו. Brain Notes פותח מאגרים פרטיים בלבד. יש להפוך אותו לפרטי ב-GitHub ולנסות שוב."
+          }
+        }
+      }
+    },
+    "This photo could not be read.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This photo could not be read."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "לא ניתן לקרוא את התמונה."
           }
         }
       }

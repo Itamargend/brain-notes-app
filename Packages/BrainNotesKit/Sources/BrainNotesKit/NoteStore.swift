@@ -211,6 +211,90 @@ public final class NoteStore: @unchecked Sendable {
         return try save(path: path, text: text)
     }
 
+    // MARK: attachments
+
+    /// The current bytes of an attachment: the file, or the outbox copy if the file is gone.
+    public func readAttachment(_ path: String) throws -> Data? {
+        if let data = try files.readData(path) { return data }
+        return journal.outbox().first { sameBytes($0.path, path) }?.contentData
+    }
+
+    /// Saves an image/PDF attachment atomically and records it as a binary outbox operation. Attachments are not
+    /// auto-renamed, indexed as notes, merged as text, or scanned for secrets.
+    @discardableResult
+    public func saveAttachment(path requested: String, data: Data) throws -> String {
+        guard AttachmentPolicy.check(path: requested, byteCount: data.count) == nil, FileStore.nameFits(requested) else {
+            throw FileStoreError.invalidPath
+        }
+        let time = now()
+        var finalPath = requested
+        try journal.queue.write { db in
+            var path = requested
+            if try Journal.file(db, path) == nil, let owner = try Self.fileOwner(db, of: path) {
+                path = owner
+                finalPath = owner
+            }
+            var row = try Journal.file(db, path) ?? FileRow(path: path, blobSha: nil, lockName: true)
+            row.lockName = true
+            let op = try Journal.op(db, path: path)
+            if let existing = op?.contentData, existing == data { return }
+            let disk = try files.readData(path)
+            if op == nil, let disk, disk == data { return }
+
+            let baseBlobSha: String?
+            if !row.dirty {
+                row.dirty = true
+                row.baseText = nil
+                baseBlobSha = row.blobSha
+            } else {
+                baseBlobSha = op?.baseBlobSha ?? (op?.kind == .create ? nil : row.blobSha)
+            }
+
+            let kind: OpKind
+            switch op?.kind {
+            case .create?:
+                kind = .create
+            case .edit?, .move?:
+                kind = .edit
+            case .delete?, nil:
+                kind = row.blobSha == nil ? .create : .edit
+            }
+            try Journal.upsertOp(db, path: path, kind: kind, content: nil, newId: newId(), time: isoTime(time),
+                                 contentData: data, baseBlobSha: baseBlobSha)
+            row.modified = time
+            try files.write(path, data)
+            let st = files.stat(path)
+            row.diskSize = st?.size
+            row.diskMtime = st?.mtime
+            try Journal.putFile(db, row)
+        }
+        return finalPath
+    }
+
+    public enum AttachmentImportOutcome: Sendable, Equatable {
+        case imported(path: String)
+        case skippedTooLarge
+        case skippedInvalid
+    }
+
+    /// Imports one image/PDF into the vault-wide `attachments/` folder. File names are sanitized for Obsidian wikilinks
+    /// and numbered when they collide (`photo-2.png`), so a bare `![[photo.png]]` remains unambiguous.
+    public func importAttachment(data: Data, suggestedName: String, fallbackExtension: String? = nil) throws -> AttachmentImportOutcome {
+        guard data.count <= AttachmentPolicy.maxBytes else { return .skippedTooLarge }
+        guard let fileName = AttachmentPolicy.cleanFileName(suggestedName, fallbackExtension: fallbackExtension) else { return .skippedInvalid }
+        let preferred = AttachmentPolicy.folder + "/" + fileName
+        let destination = try journal.queue.read { db -> String in
+            let all = try String.fetchAll(db, sql: "SELECT path FROM files")
+            let tree = PathIndex(all)
+            return freeFilePath(tree.respell(nfc(preferred)), tree)
+        }
+        guard AttachmentPolicy.check(path: destination, byteCount: data.count) == nil, FileStore.nameFits(destination) else {
+            return .skippedInvalid
+        }
+        let saved = try saveAttachment(path: destination, data: data)
+        return .imported(path: saved)
+    }
+
     /// Moves an existing note to `folder` (`""` for the root level) locally in the journal so it works offline, in demo mode,
     /// and with unsynced notes, preserving exact filenames, YAML frontmatter (`pinned: true`), and atomic move semantics
     /// (zero `_trash/` duplicates and zero split-commits on GitHub).
@@ -496,11 +580,14 @@ public final class NoteStore: @unchecked Sendable {
         return wanted
     }
 
-    /// Refuses to relocate a folder that holds non-local (`>1 MiB` / case-clash) notes or non-syncable GitHub files
-    /// (images, PDFs, dotfiles), preventing the folder from being split across two paths on GitHub.
+    /// Refuses to relocate a folder that holds non-local (`>1 MiB` / case-clash) notes, attachments, or non-syncable
+    /// GitHub files, preventing the folder from being split across two paths on GitHub. Attachment moves need binary
+    /// move operations and link rewriting; until then they keep the folder in place rather than risking split state.
     private func checkFolderCanRelocate(_ folder: String, activeRows: [FileRow], nonSyncableFolders: [String]) throws {
         let foldedPrefix = foldKey(folder) + "/"
-        if activeRows.contains(where: { !$0.local && MovePaths.hasPrefix(foldKey($0.path), foldedPrefix) }) {
+        if activeRows.contains(where: {
+            (!$0.local || AttachmentPolicy.isAttachment($0.path)) && MovePaths.hasPrefix(foldKey($0.path), foldedPrefix)
+        }) {
             throw FolderProblem.containsOtherFiles
         }
         if nonSyncableFolders.contains(where: { MovePaths.isSameOrInside($0, folder) }) {
@@ -643,7 +730,7 @@ public final class NoteStore: @unchecked Sendable {
         /// A name the sync rules refuse: `private`, a leading dot or `_`, or one ending in `.md`.
         case notAllowed
         case alreadyExists
-        /// The folder holds non-syncable files on GitHub (images, PDFs, dotfiles) or held-back notes over 1 MiB.
+        /// The folder holds attachments, non-syncable files on GitHub, or held-back notes over 1 MiB.
         case containsOtherFiles
     }
 
@@ -1129,6 +1216,7 @@ public final class NoteStore: @unchecked Sendable {
             for op in journal.outbox() where op.kind != .delete {
                 try Task.checkCancellation()
                 if let c = op.content { try files.write(op.path, c) }
+                if let data = op.contentData { try files.write(op.path, data) }
             }
             return result
         }
@@ -1139,7 +1227,7 @@ public final class NoteStore: @unchecked Sendable {
         }
         try Task.checkCancellation()
         // A kill between the journal commit and the index update loses at most the outbox's notes.
-        reindex(journal.outbox().filter { $0.kind != .delete }.map(\.path))
+        reindex(journal.outbox().filter { $0.kind != .delete && !AttachmentPolicy.isAttachment($0.path) }.map(\.path))
         return result
     }
 
@@ -1149,6 +1237,7 @@ public final class NoteStore: @unchecked Sendable {
         let time = now()
         var missing = false
         var edited: String?
+        var editedAttachment = false
         try journal.queue.write { db in
             guard var row = try Journal.file(db, path), row.local else { return }
             let op = try Journal.op(db, path: path)
@@ -1160,14 +1249,33 @@ public final class NoteStore: @unchecked Sendable {
             if let op {
                 if op.kind == .delete { return }
                 guard let st else {
-                    // The file is gone and the outbox still has its text: the unsynced text comes back from it.
+                    // The file is gone and the outbox still has its bytes: the unsynced version comes back from it.
                     if let c = op.content {
                         try files.write(path, c)
+                        try recordDisk()
+                    } else if let data = op.contentData {
+                        try files.write(path, data)
                         try recordDisk()
                     }
                     return
                 }
                 if st.size == row.diskSize, st.mtime == row.diskMtime { return }
+                if AttachmentPolicy.isAttachment(path) {
+                    guard let data = try files.readData(path) else { return }
+                    if let held = op.contentData, held == data { return try recordDisk() }
+                    if let recorded = row.diskMtime, st.mtime < recorded, let held = op.contentData {
+                        try files.write(path, held)
+                        return try recordDisk()
+                    }
+                    try Journal.upsertOp(db, path: path, kind: op.kind, content: nil, newId: newId(), time: isoTime(time),
+                                         contentData: data, baseBlobSha: op.baseBlobSha)
+                    row.modified = time
+                    row.diskSize = st.size
+                    row.diskMtime = st.mtime
+                    try Journal.putFile(db, row)
+                    editedAttachment = true
+                    return
+                }
                 guard let text = try files.readText(path) else { return }
                 if let c = op.content, sameBytes(c, text) { return try recordDisk() }
                 // The file is older than the journal says it should be: the disk went back (power loss
@@ -1192,6 +1300,19 @@ public final class NoteStore: @unchecked Sendable {
             if st.size == row.diskSize, st.mtime == row.diskMtime { return }
             guard let data = try files.readData(path) else { return }
             if row.blobSha == GitBlob.sha(data) { return try recordDisk() }
+            if AttachmentPolicy.isAttachment(path) {
+                // A clean attachment that differs: a binary edit whose conflict base is the blob it started from.
+                row.dirty = true
+                row.baseText = nil
+                row.modified = time
+                row.diskSize = st.size
+                row.diskMtime = st.mtime
+                try Journal.putFile(db, row)
+                try Journal.upsertOp(db, path: path, kind: row.blobSha == nil ? .create : .edit, content: nil,
+                                     newId: newId(), time: isoTime(time), contentData: data, baseBlobSha: row.blobSha)
+                editedAttachment = true
+                return
+            }
             guard let text = decodeNote(data) else { return }
             // A clean note that differs: a local edit whose merge base the engine fetches from GitHub.
             row.dirty = true
@@ -1206,6 +1327,8 @@ public final class NoteStore: @unchecked Sendable {
         if missing { result.missing.append(path) }
         if let edited {
             reindex(path, text: edited, modified: time)
+            result.edited.append(path)
+        } else if editedAttachment {
             result.edited.append(path)
         }
     }

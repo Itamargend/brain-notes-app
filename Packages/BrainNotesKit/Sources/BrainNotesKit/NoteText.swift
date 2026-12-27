@@ -600,9 +600,23 @@ extension NoteText {
         let (_, body) = split(fullText)
         let plain = cleanShareText(fullText)
         var words = 0
+        #if os(Linux)
+        // swift-corelibs-foundation does not implement `.byWords`. Whitespace-delimited counting is the closest
+        // portable fallback and covers the mixed English/Hebrew note text this statistic is used for.
+        var inWord = false
+        for scalar in plain.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                words += 1
+                inWord = true
+            }
+        }
+        #else
         plain.enumerateSubstrings(in: plain.startIndex..<plain.endIndex, options: [.byWords, .substringNotRequired]) { _, _, _, _ in
             words += 1
         }
+        #endif
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let chars = plain.count
         let charsNoSpaces = plain.unicodeScalars.reduce(into: 0) { count, scalar in

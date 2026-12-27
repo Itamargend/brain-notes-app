@@ -569,6 +569,15 @@ public actor SyncEngine {
             case .delete:
                 deleteSeqs.append(op.seq)
             case .create, .edit, .move:
+                if AttachmentPolicy.isAttachment(op.path) {
+                    guard let data = op.contentData, op.kind != .move else { continue }
+                    if let block = AttachmentPolicy.check(path: op.path, byteCount: data.count) {
+                        blocked.append((op, "blocked:" + block.rawValue))
+                        continue
+                    }
+                    candidates.append(op)
+                    continue
+                }
                 guard let content = op.content else { continue }
                 if let violation = PathPolicy.check(path: op.path, content: content) {
                     blocked.append((op, violation.label))
@@ -597,7 +606,10 @@ public actor SyncEngine {
         guard !candidates.isEmpty else { return false }
 
         for first in candidates {
-            guard let content = first.content else { continue }
+            let isAttachment = AttachmentPolicy.isAttachment(first.path)
+            guard isAttachment ? first.contentData != nil : first.content != nil else { continue }
+            let content = first.content ?? ""
+            let contentData = first.contentData
             let targetPath = nfc(first.path)
             publish(.pushing)
             try setInFlight([first], true)
@@ -605,14 +617,27 @@ public actor SyncEngine {
             let result: InitialCommitResult
             do {
                 defer { try? setInFlight([first], false) }
-                result = try await client.createInitialFile(InitialFile(
-                    path: targetPath,
-                    content: content,
-                    message: Self.commitMessage(outgoing: [first], device: store.device),
-                    date: first.opTime,
-                    authorName: config.authorName,
-                    authorEmail: config.authorEmail
-                ))
+                let initial: InitialFile
+                if let contentData {
+                    initial = InitialFile(
+                        path: targetPath,
+                        data: contentData,
+                        message: Self.commitMessage(outgoing: [first], device: store.device),
+                        date: first.opTime,
+                        authorName: config.authorName,
+                        authorEmail: config.authorEmail
+                    )
+                } else {
+                    initial = InitialFile(
+                        path: targetPath,
+                        content: content,
+                        message: Self.commitMessage(outgoing: [first], device: store.device),
+                        date: first.opTime,
+                        authorName: config.authorName,
+                        authorEmail: config.authorEmail
+                    )
+                }
+                result = try await client.createInitialFile(initial)
             } catch let GitHubError.unprocessable(message) {
                 try park(first, why: message)
                 continue
@@ -632,17 +657,22 @@ public actor SyncEngine {
                         if !sameBytes(first.path, targetPath) {
                             try removeLanded(db, first.path, touched: &touched)
                         }
-                        try storeLanded(db, targetPath, content, sha: result.blobSha, modified: modified, stamp: stamp, touched: &touched)
+                        if let contentData {
+                            try storeLanded(db, targetPath, data: contentData, sha: result.blobSha, modified: modified, stamp: stamp, touched: &touched)
+                        } else {
+                            try storeLanded(db, targetPath, content, sha: result.blobSha, modified: modified, stamp: stamp, touched: &touched)
+                        }
                     } else {
                         var row = try Journal.file(db, first.path) ?? FileRow(path: first.path, blobSha: nil, dirty: true)
                         row.dirty = true
-                        row.baseText = content
+                        row.baseText = isAttachment ? nil : content
                         row.blobSha = sameBytes(first.path, targetPath) ? result.blobSha : nil
                         row.renameTo = sameBytes(first.path, targetPath) ? nil : targetPath
                         try Journal.putFile(db, row)
                         let kind: OpKind = cur.kind == .delete ? .delete : .edit
-                        try db.execute(sql: "UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, in_flight = 0 WHERE seq = ?",
-                                       arguments: [newId(), stamp, kind.rawValue, first.seq])
+                        let nextBaseBlobSha = isAttachment ? row.blobSha : nil
+                        try db.execute(sql: "UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, base_blob_sha = ?, in_flight = 0 WHERE seq = ?",
+                                       arguments: [newId(), stamp, kind.rawValue, nextBaseBlobSha, first.seq])
                     }
                 }
                 try Journal.setMeta(db, Journal.Key.baseCommit, result.commitSha)
@@ -994,7 +1024,7 @@ public actor SyncEngine {
                                 try files.remove(c.path)
                                 touched.append(c.path)
                             }
-                            try holdBack(db, path: c.path, sha: sha, modified: date, reason: Self.heldBackReason(data), detail: nil, created: created)
+                            try holdBack(db, path: c.path, sha: sha, modified: date, reason: Self.heldBackReason(data, path: c.path), detail: nil, created: created)
                             continue
                         }
                         let st = files.stat(c.path)
@@ -1017,10 +1047,15 @@ public actor SyncEngine {
         try Journal.addAttention(db, path: path, reason: reason, detail: detail, created: created)
     }
 
-    /// Why a note from GitHub that `writeIfPossible` turned down stays there: over `maxNoteBytes`, more than the app
-    /// opens or could push back ("too-large"), or a name this disk can't hold ("unstorable").
+    /// Why a file from GitHub that `writeIfPossible` turned down stays there: over its type-specific limit
+    /// ("too-large"), or a name this disk can't hold ("unstorable").
     static func heldBackReason(_ data: Data) -> String {
-        data.count > maxNoteBytes ? Self.tooLargeReason : "unstorable"
+        heldBackReason(data, path: nil)
+    }
+
+    static func heldBackReason(_ data: Data, path: String?) -> String {
+        let limit = path.map { AttachmentPolicy.isAttachment($0) ? AttachmentPolicy.maxBytes : maxNoteBytes } ?? maxNoteBytes
+        return data.count > limit ? Self.tooLargeReason : "unstorable"
     }
 
     static let tooLargeReason = "too-large"
@@ -1069,7 +1104,7 @@ public actor SyncEngine {
                 try store.journal.transaction { db in
                     guard let cur = try Journal.file(db, row.path), !cur.dirty, cur.blobSha == sha else { return }
                     guard try files.writeIfPossible(row.path, data) else {
-                        return try holdBack(db, path: row.path, sha: sha, modified: cur.modified, reason: Self.heldBackReason(data),
+                        return try holdBack(db, path: row.path, sha: sha, modified: cur.modified, reason: Self.heldBackReason(data, path: row.path),
                                             detail: nil, created: created)
                     }
                     let st = files.stat(row.path)
@@ -1160,8 +1195,14 @@ public actor SyncEngine {
     struct LandingPlan: Codable, Equatable {
         struct Write: Codable, Equatable {
             var path: String
+            /// UTF-8 text for Markdown. Binary writes leave it empty and carry `contentData`.
             var content: String
+            /// Bytes for an image/PDF attachment. Kept in the durable landing record because the exact bytes pushed
+            /// must still be installable after a crash at the worst possible moment.
+            var contentData: Data? = nil
             var sha: String
+
+            var bytes: Data { contentData ?? Data(content.utf8) }
         }
         struct Effect: Codable, Equatable {
             var seq: Int64
@@ -1173,6 +1214,8 @@ public actor SyncEngine {
             var target: String
             /// Text at `target` when this commit does not write it; nil if absent or written by the commit.
             var finalText: String?
+            /// Bytes at `target` for an image/PDF attachment when this commit does not write it.
+            var finalData: Data? = nil
             var finalExists: Bool
             var finalSha: String?
             /// For an atomic `.move` op: the original GitHub path whose shadow row is cleaned up on landing.
@@ -1230,11 +1273,18 @@ public actor SyncEngine {
             var remoteSourcePath: String?
             var remoteSourceText: String?
         }
+        struct BinaryCandidate {
+            var op: OutboxOp
+            var row: FileRow
+            var mine: Data?
+            var baseSha: String?
+        }
 
         var renames = PathMap()
         var planOps: [Op] = []
         var planned: [OutboxOp] = []
         var moveCandidates: [MoveCandidate] = []
+        var binaryCandidates: [BinaryCandidate] = []
         var blocked: [(OutboxOp, String)] = []
         var theirsByTarget: [PathKey: String] = [:]
 
@@ -1245,6 +1295,22 @@ public actor SyncEngine {
         }
 
         for op in ops {
+            // Images/PDFs never enter the text three-way merge planner. They have a binary lane below: byte equality,
+            // fast-forward replacement, or a conflict copy. Their paths still stand in `theirsTree` as placeholders,
+            // so the text planner's final guards see the whole repository.
+            if AttachmentPolicy.isAttachment(op.path) {
+                guard let row = rowByPath[PathKey(op.path)] else { continue }
+                if op.kind == .move {
+                    blocked.append((op, "blocked:unsupported-attachment-move"))
+                    continue
+                }
+                if op.kind != .delete, op.contentData == nil {
+                    blocked.append((op, "rejected:missing-binary-content"))
+                    continue
+                }
+                binaryCandidates.append(BinaryCandidate(op: op, row: row, mine: op.contentData, baseSha: op.baseBlobSha))
+                continue
+            }
             if op.kind == .move, let from = op.movedFrom {
                 guard let mine = op.content else { continue }
                 let originRow = rowByPath[PathKey(from)]
@@ -1369,7 +1435,7 @@ public actor SyncEngine {
                 if op.kind == .create { target = nfc(op.path) }
                 let key = PathKey(target)
                 var e = LandingPlan.Effect(seq: op.seq, rev: op.rev, opPath: op.path, mine: op.content, target: target,
-                                           finalText: nil, finalExists: false, finalSha: nil)
+                                           finalText: nil, finalData: nil, finalExists: false, finalSha: nil)
                 if let sha = writtenSha[key] {
                     e.finalExists = true
                     e.finalSha = sha
@@ -1456,8 +1522,123 @@ public actor SyncEngine {
                 outgoing.append(op)
                 effects.append(LandingPlan.Effect(
                     seq: op.seq, rev: op.rev, opPath: op.path, mine: candidate.mine, target: nfcTo,
-                    finalText: nil, finalExists: true, finalSha: finalSha, movedFrom: candidate.from
+                    finalText: nil, finalData: nil, finalExists: true, finalSha: finalSha, movedFrom: candidate.from
                 ))
+            }
+        }
+
+        // Images/PDFs: no textual merge. Byte equality is the only clean resolution. If both sides changed,
+        // GitHub keeps its bytes at the original path and mine land in a conflict copy, so neither version is lost.
+        if !binaryCandidates.isEmpty {
+            let targets = Set(binaryCandidates.map { PathKey($0.op.path) })
+            var binaryIndex = PathIndex(
+                theirsTree.keys.filter { !targets.contains(PathKey($0)) && !deleted.contains(PathKey($0)) }
+                    + writes.map(\.path)
+            )
+
+            func appendBinaryWrite(_ path: String, _ data: Data) -> String {
+                let sha = GitBlob.sha(data)
+                writes.append(.init(path: path, content: "", contentData: data, sha: sha))
+                writtenSha[PathKey(path)] = sha
+                binaryIndex.add(path)
+                return sha
+            }
+
+            func binaryConflictCopyPath(for target: String) throws -> String {
+                let stamp = try copyStamp(time)
+                let ext = attachmentFileExtension(of: target) ?? "bin"
+                var stem = target.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? target
+                if let dot = stem.utf8.lastIndex(of: 0x2E) {
+                    stem = String(decoding: stem.utf8[..<dot], as: UTF8.self)
+                }
+                let wanted = "\(AttachmentPolicy.folder)/conflict-\(copySlug(stem))-\(stamp).\(ext)"
+                return freeFilePath(binaryIndex.respell(nfc(wanted)), binaryIndex)
+            }
+
+            func finishBinary(_ op: OutboxOp, target: String, exists: Bool, sha: String?, data: Data? = nil) {
+                outgoing.append(op)
+                effects.append(LandingPlan.Effect(
+                    seq: op.seq, rev: op.rev, opPath: op.path, mine: nil, target: target,
+                    finalText: nil, finalData: data, finalExists: exists, finalSha: sha
+                ))
+            }
+
+            for candidate in binaryCandidates {
+                let op = candidate.op
+                let target = op.kind == .create ? nfc(op.path) : op.path
+                if let block = AttachmentPolicy.check(path: target, byteCount: candidate.mine?.count) {
+                    blocked.append((op, "blocked:" + block.rawValue))
+                    continue
+                }
+                if binaryIndex.clash(target, strict: true) != nil {
+                    blocked.append((op, "case-clash"))
+                    continue
+                }
+                let remoteSha = candidate.row.blobSha
+                let mineSha = candidate.mine.map(GitBlob.sha)
+
+                func conflictCopy(mine data: Data) throws -> (path: String, sha: String)? {
+                    let copyPath = try binaryConflictCopyPath(for: target)
+                    let copySha = appendBinaryWrite(copyPath, data)
+                    landingAttention.append(.init(path: target, reason: "conflict-copy", copy: copyPath, detail: "binary-conflict"))
+                    return (copyPath, copySha)
+                }
+
+                do {
+                    switch op.kind {
+                    case .create:
+                        guard let mine = candidate.mine, let mineSha else { continue }
+                        if remoteSha == nil {
+                            let sha = appendBinaryWrite(target, mine)
+                            finishBinary(op, target: target, exists: true, sha: sha)
+                        } else if remoteSha == mineSha {
+                            finishBinary(op, target: target, exists: true, sha: remoteSha)
+                        } else {
+                            _ = try conflictCopy(mine: mine)
+                            if let remoteSha {
+                                let data = try await binaryBlobData(remoteSha)
+                                finishBinary(op, target: target, exists: true, sha: remoteSha, data: data)
+                            } else {
+                                finishBinary(op, target: target, exists: false, sha: nil)
+                            }
+                        }
+                    case .edit:
+                        guard let mine = candidate.mine, let mineSha else { continue }
+                        if remoteSha == mineSha {
+                            finishBinary(op, target: target, exists: true, sha: remoteSha)
+                        } else if remoteSha == candidate.baseSha {
+                            let sha = appendBinaryWrite(target, mine)
+                            finishBinary(op, target: target, exists: true, sha: sha)
+                        } else {
+                            _ = try conflictCopy(mine: mine)
+                            if let remoteSha {
+                                let data = try await binaryBlobData(remoteSha)
+                                finishBinary(op, target: target, exists: true, sha: remoteSha, data: data)
+                            } else {
+                                finishBinary(op, target: target, exists: false, sha: nil)
+                            }
+                        }
+                    case .delete:
+                        if remoteSha == nil {
+                            finishBinary(op, target: target, exists: false, sha: nil)
+                        } else if remoteSha == candidate.baseSha {
+                            deletes.append(target)
+                            deleted.insert(PathKey(target))
+                            finishBinary(op, target: target, exists: false, sha: nil)
+                        } else {
+                            // Deleting bytes that changed elsewhere would lose that newer version. Keep the op parked
+                            // behind an attention item instead of silently choosing either side.
+                            blocked.append((op, "binary-conflict:changed-remotely"))
+                        }
+                    case .move:
+                        break
+                    }
+                } catch {
+                    if let rejected = error as? EngineError {
+                        throw rejected
+                    }
+                    throw error
+                }
             }
         }
 
@@ -1488,7 +1669,13 @@ public actor SyncEngine {
 
         var treeWrites: [TreeWrite] = []
         for d in deletes { treeWrites.append(TreeWrite(path: d, change: .delete)) }
-        for w in writes { treeWrites.append(TreeWrite(path: w.path, change: .content(w.content))) }
+        for w in writes {
+            if let data = w.contentData {
+                treeWrites.append(TreeWrite(path: w.path, change: .data(data)))
+            } else {
+                treeWrites.append(TreeWrite(path: w.path, change: .content(w.content)))
+            }
+        }
 
         if treeWrites.isEmpty {
             if treeOnly { return }
@@ -1623,7 +1810,12 @@ public actor SyncEngine {
     /// A note this device can't hold (a name too long for the disk) stays on GitHub only: the commit is on
     /// main either way, and one such note must not stop every later sync.
     private func storeLanded(_ db: Database, _ path: String, _ text: String, sha: String?, modified: Date, stamp: String, touched: inout [String]) throws {
-        let data = Data(text.utf8)
+        try storeLanded(db, path, data: Data(text.utf8), sha: sha, modified: modified, stamp: stamp, touched: &touched)
+    }
+
+    /// A file this device can't hold stays on GitHub only: the commit is on main either way, and one such file
+    /// must not stop every later sync.
+    private func storeLanded(_ db: Database, _ path: String, data: Data, sha: String?, modified: Date, stamp: String, touched: inout [String]) throws {
         if try store.files.writeIfPossible(path, data) {
             let st = store.files.stat(path)
             try Journal.putFile(db, FileRow(path: path, blobSha: sha, modified: modified, diskSize: st?.size, diskMtime: st?.mtime))
@@ -1634,7 +1826,7 @@ public actor SyncEngine {
                 try store.files.remove(path)
                 touched.append(path)
             }
-            try holdBack(db, path: path, sha: sha, modified: modified, reason: Self.heldBackReason(data), detail: nil, created: stamp)
+            try holdBack(db, path: path, sha: sha, modified: modified, reason: Self.heldBackReason(data, path: path), detail: nil, created: stamp)
         }
     }
 
@@ -1692,7 +1884,7 @@ public actor SyncEngine {
                 } else if let owner = liveNames[PathKey(foldKey(w.path))] {
                     try holdBack(db, path: w.path, sha: w.sha, modified: modified, reason: "case-clash", detail: owner, created: stamp)
                 } else {
-                    try storeLanded(db, w.path, w.content, sha: w.sha, modified: modified, stamp: stamp, touched: &touched)
+                    try storeLanded(db, w.path, data: w.bytes, sha: w.sha, modified: modified, stamp: stamp, touched: &touched)
                 }
             }
             for d in plan.deletes {
@@ -1716,13 +1908,24 @@ public actor SyncEngine {
                         try removeLanded(db, from, touched: &touched)
                     }
                     if written.contains(PathKey(e.target)) { continue }
-                    if let text = e.finalText {
+                    if let data = e.finalData {
+                        // The commit leaves GitHub's binary here: the device takes it.
+                        if try !hasLiveOp(e.target), liveNames[PathKey(foldKey(e.target))] == nil {
+                            try storeLanded(db, e.target, data: data, sha: e.finalSha, modified: modified, stamp: stamp, touched: &touched)
+                        }
+                    } else if let text = e.finalText {
                         // The commit leaves GitHub's text here: the device takes it.
                         if try !hasLiveOp(e.target), liveNames[PathKey(foldKey(e.target))] == nil {
                             try storeLanded(db, e.target, text, sha: e.finalSha, modified: modified, stamp: stamp, touched: &touched)
                         }
                     } else if !e.finalExists {
                         try removeLanded(db, e.target, touched: &touched)
+                    } else if AttachmentPolicy.isAttachment(e.target), var row = try Journal.file(db, e.target) {
+                        // Binary already identical on both sides: nothing was written, but the row is clean at this sha now.
+                        row.blobSha = e.finalSha
+                        row.dirty = false
+                        row.baseText = nil
+                        try Journal.putFile(db, row)
                     }
                 } else {
                     // Typed during the push. What was pushed is the base for what was typed after it.
@@ -1737,10 +1940,14 @@ public actor SyncEngine {
                     try Journal.putFile(db, row)
                     var kind: OpKind = cur.kind
                     if cur.kind != .delete {
-                        kind = e.finalExists && e.mine != nil ? .edit : .create
+                        let pushedSomething = e.mine != nil || AttachmentPolicy.isAttachment(e.opPath)
+                        kind = e.finalExists && pushedSomething ? .edit : .create
                     }
-                    try db.execute(sql: "UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, moved_from = NULL, in_flight = 0 WHERE seq = ?",
-                                   arguments: [newId(), stamp, kind.rawValue, e.seq])
+                    let nextBaseBlobSha = AttachmentPolicy.isAttachment(e.opPath) ? row.blobSha : nil
+                    try db.execute(sql: """
+                        UPDATE outbox SET op_id = ?, op_time = ?, kind = ?, base_blob_sha = ?, moved_from = NULL, in_flight = 0 WHERE seq = ?
+                        """,
+                                   arguments: [newId(), stamp, kind.rawValue, nextBaseBlobSha, e.seq])
                 }
             }
             for a in plan.attention {
@@ -1766,16 +1973,18 @@ public actor SyncEngine {
         for (from, to) in moved { continuation.yield(.noteMoved(from: from, to: to)) }
     }
 
-    // MARK: - Texts
+    // MARK: - Texts and blobs
+
+    /// Verified bytes for a binary attachment, cached by sha so a conflicted push and its landing do not download twice.
+    private func binaryBlobData(_ sha: String) async throws -> Data {
+        if let cached = blobCache[sha] { return cached }
+        let data = try await Self.verifiedBlob(sha, from: client, maxBytes: config.limits.maxEntryBytes)
+        blobCache.keep(data, for: sha)
+        return data
+    }
 
     private func text(ofBlob sha: String) async throws -> String {
-        let data: Data
-        if let cached = blobCache[sha] {
-            data = cached
-        } else {
-            data = try await Self.verifiedBlob(sha, from: client, maxBytes: config.limits.maxEntryBytes)
-            blobCache.keep(data, for: sha)
-        }
+        let data = try await binaryBlobData(sha)
         guard let text = decodeNote(data) else { throw EngineError.rejected("not-text") }
         return text
     }
@@ -1909,8 +2118,13 @@ public actor SyncEngine {
             try Journal.setMeta(db, Journal.Key.swapping, nil)
             // The swap replaced the folder: unsynced notes go back, as they are in the outbox right now.
             for op in unsynced where op.kind != .delete {
-                guard let c = op.content else { continue }
-                try files.write(op.path, c)
+                if let c = op.content {
+                    try files.write(op.path, c)
+                } else if let data = op.contentData {
+                    try files.write(op.path, data)
+                } else {
+                    continue
+                }
                 let st = files.stat(op.path)
                 try db.execute(sql: "UPDATE files SET disk_size = ?, disk_mtime = ? WHERE path = ?", arguments: [st?.size, st?.mtime, op.path])
             }
@@ -1931,7 +2145,7 @@ public actor SyncEngine {
         if try staging.writeIfPossible(e.path, data) {
             stored.append(e)
         } else {
-            heldBack.append((e, heldBackReason(data), nil))
+            heldBack.append((e, heldBackReason(data, path: e.path), nil))
         }
     }
 
@@ -1982,9 +2196,13 @@ public actor SyncEngine {
         // A conflict copy that is still unsynced is already a copy: it just stays in the outbox.
         let ops = store.journal.outbox().filter { !($0.content.map(NoteText.isConflictCopy) ?? false) }
         do {
-            // Unsynced text moves to copies. A delete has no text of its own and the note is on GitHub or gone.
+            // Unsynced content moves to copies. A delete has no content of its own and the file is on GitHub or gone.
             for op in ops {
                 if let content = op.content { _ = try store.createCopy(of: op.path, text: content) }
+                if let data = op.contentData {
+                    let name = op.path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? "attachment"
+                    _ = try store.importAttachment(data: data, suggestedName: name)
+                }
             }
             try store.journal.transaction { db in
                 for op in ops {
