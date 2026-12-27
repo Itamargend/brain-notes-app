@@ -7907,18 +7907,18 @@
         }
       }
     },
-    "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.": {
+    "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
+            "value": "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "לא ניתן לסנכרן שם זה ל-GitHub. שמות אינם יכולים להתחיל בנקודה או בקו תחתון, להסתיים ב-⁦.md⁩ או להיות private."
+            "value": "לא ניתן לסנכרן שם זה ל-GitHub. שמות אינם יכולים להתחיל בנקודה, להסתיים ב-⁦.md⁩ או להשתמש בתיקיה שמורה."
           }
         }
       }
@@ -7951,22 +7951,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "לא ניתן לפתוח מאגר פתקים זה."
-          }
-        }
-      }
-    },
-    "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved."
-          }
-        },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "אי אפשר להשתמש בשם הזה למקטע. Inbox, Trash, Capture ו-Templates שמורים."
           }
         }
       }

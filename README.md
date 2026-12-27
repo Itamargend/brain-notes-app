@@ -97,7 +97,7 @@ Brain Notes ships an official agent skill at **[`skills/brain-notes/SKILL.md`](s
 
 - Generate **zero-knowledge 1-tap Universal Links** (`https://brain-notes-app.vercel.app/open#<path>`) in morning briefs and chat replies so tapping a note name opens it straight in Brain Notes on iPhone or Mac.
 - Write clean ATX `##` / `###` sections (which collapse natively in Brain Notes and merge cleanly via 3-way Git merge), `[[wikilinks]]` (surfaced in each note's collapsible **Linked Mentions** footer), GFM tables, checklists, highlights, and `pinned: true` frontmatter.
-- Respect hidden paths (`.git/`, `private/`, `_trash/`, `_templates/`, `_folder.md`).
+- Respect hidden paths (`.git/`, `private/`, `_trash/`, `_capture/`, `_folder.md`).
 
 Copy `skills/brain-notes/SKILL.md` into your agent's skills folder (e.g., `.claude/skills/brain-notes/SKILL.md` or `.agents/skills/brain-notes/SKILL.md`), or point your agent directly at the file.
 
