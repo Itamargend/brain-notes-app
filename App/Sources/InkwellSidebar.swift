@@ -1,0 +1,188 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+private struct InkwellSidebarOpenKey: EnvironmentKey {
+    static let defaultValue: @MainActor () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var inkwellOpenSidebar: @MainActor () -> Void {
+        get { self[InkwellSidebarOpenKey.self] }
+        set { self[InkwellSidebarOpenKey.self] = newValue }
+    }
+}
+
+struct InkwellSidebarContainer<Content: View>: View {
+    @State private var openProgress: CGFloat = 0
+    @State private var isOpen = false
+
+    let isAtRoot: Bool
+    let content: Content
+
+    init(isAtRoot: Bool, @ViewBuilder content: () -> Content) {
+        self.isAtRoot = isAtRoot
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let sidebarWidth = width * 0.84
+            let progress = clamped(openProgress)
+            let scale = 1 - (0.05 * progress)
+            let cornerRadius = 28 * progress
+
+            ZStack(alignment: .leading) {
+                InkwellSidebarView(topInset: proxy.safeAreaInsets.top, close: closeSidebar)
+                    .frame(width: sidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .allowsHitTesting(progress > 0)
+                    .gesture(closeDragGesture(width: sidebarWidth))
+
+                ZStack {
+                    content
+                        .frame(width: width, height: proxy.size.height)
+                        .allowsHitTesting(progress == 0)
+
+                    if progress > 0 {
+                        Color.black.opacity(0.22 * progress)
+                            .contentShape(Rectangle())
+                            .gesture(closeDragGesture(width: sidebarWidth))
+                            .onTapGesture(perform: closeSidebar)
+                    }
+                }
+                .frame(width: width, height: proxy.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .scaleEffect(scale, anchor: .leading)
+                .offset(x: sidebarWidth * progress)
+                .shadow(color: .black.opacity(0.18 * progress), radius: 24, x: -8, y: 0)
+            }
+            .frame(width: width, height: proxy.size.height)
+            .clipped()
+            .simultaneousGesture(
+                DragGesture(minimumDistance: !isOpen && isAtRoot ? 12 : 10_000)
+                    .onChanged { updateOpenDrag($0, width: sidebarWidth) }
+                    .onEnded { finishOpenDrag($0, width: sidebarWidth) }
+            )
+        }
+        .environment(\.inkwellOpenSidebar, openSidebar)
+        .onChange(of: isAtRoot) { _, atRoot in
+            if !atRoot {
+                closeSidebar()
+            }
+        }
+    }
+
+    private func updateOpenDrag(_ value: DragGesture.Value, width: CGFloat) {
+        guard value.startLocation.x <= 28, isHorizontal(value), value.translation.width > 0 else { return }
+        let next = clamped(value.translation.width / width)
+        if openProgress == 0, next > 0 {
+            dismissKeyboard()
+        }
+        openProgress = next
+    }
+
+    private func finishOpenDrag(_ value: DragGesture.Value, width: CGFloat) {
+        guard openProgress > 0 else { return }
+        let predicted = clamped(value.predictedEndTranslation.width / width)
+        settle(open: predicted > 0.42)
+    }
+
+    private func closeDragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard isOpen, isHorizontal(value), value.translation.width < 0 else { return }
+                openProgress = clamped(1 + (value.translation.width / width))
+            }
+            .onEnded { value in
+                guard isOpen else { return }
+                let predicted = clamped(1 + (value.predictedEndTranslation.width / width))
+                settle(open: predicted > 0.5)
+            }
+    }
+
+    private func openSidebar() {
+        dismissKeyboard()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            isOpen = true
+            openProgress = 1
+        }
+    }
+
+    private func closeSidebar() {
+        guard isOpen || openProgress != 0 else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            isOpen = false
+            openProgress = 0
+        }
+    }
+
+    private func settle(open: Bool) {
+        if open {
+            openSidebar()
+        } else {
+            closeSidebar()
+        }
+    }
+
+    private func clamped(_ value: CGFloat) -> CGFloat {
+        min(max(value, 0), 1)
+    }
+
+    private func isHorizontal(_ value: DragGesture.Value) -> Bool {
+        abs(value.translation.width) > abs(value.translation.height) * 1.2
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+private struct InkwellSidebarView: View {
+    let topInset: CGFloat
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: "Inkwell")
+                .font(InkwellTypography.wordmark(size: 28))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 24)
+                .padding(.top, topInset + 18)
+
+            Button(action: close) {
+                HStack(spacing: 12) {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 19, weight: .regular))
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    Text("Notes")
+                        .font(.body)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inkwell.sidebar.notes")
+            .padding(.top, 28)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(BrainChrome.groupedCanvas.ignoresSafeArea())
+    }
+}
+
+private enum InkwellTypography {
+    static func wordmark(size: CGFloat) -> Font {
+        if UIFont(name: "LibreCaslonText-Regular", size: size) != nil {
+            return .custom("LibreCaslonText-Regular", size: size)
+        }
+        return .system(size: size, design: .serif)
+    }
+}
+#endif

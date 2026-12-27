@@ -229,11 +229,18 @@ private struct StackRoot: View {
 
     var body: some View {
         @Bindable var router = router
-        NavigationStack(path: $router.path) {
+        let navigation = NavigationStack(path: $router.path) {
             FoldersView()
                 // The id gives each route its own screen state: a reused screen would show the previous note.
                 .navigationDestination(for: Route.self) { RouteScreen(route: $0).id($0) }
         }
+        #if os(iOS)
+        InkwellSidebarContainer(isAtRoot: router.path.isEmpty) {
+            navigation
+        }
+        #else
+        navigation
+        #endif
     }
 }
 
