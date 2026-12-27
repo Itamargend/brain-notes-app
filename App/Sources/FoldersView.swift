@@ -433,7 +433,8 @@ struct FoldersView: View {
 
     #if os(macOS)
     private var macSidebarList: some View {
-        ScrollView {
+        let sections = orderedHomeSections
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if app.snapshot.attention > 0 {
                     RouteLink(.attention, contextRowID: nil, inList: false) {
@@ -460,7 +461,28 @@ struct FoldersView: View {
                 )
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
 
-                if !app.folders.isEmpty {
+                ForEach(sections) { node in
+                    MacSidebarHomeSectionHeader(
+                        node: node,
+                        collapsed: isHomeSectionCollapsed(node),
+                        canMoveUp: (sections.firstIndex(of: node) ?? 0) > 0,
+                        canMoveDown: (sections.firstIndex(of: node) ?? 0) < sections.count - 1,
+                        toggle: { toggleHomeSection(node) },
+                        moveUp: { moveHomeSection(node, by: -1) },
+                        moveDown: { moveHomeSection(node, by: 1) }
+                    )
+
+                    if !isHomeSectionCollapsed(node) {
+                        if node.ownCount > 0 {
+                            SectionRootNotesRow(node: node)
+                        }
+                        ForEach(orderedHomeChildren(node)) { child in
+                            FolderRow(node: child, depth: 0)
+                        }
+                    }
+                }
+
+                if !topLevelFolders.isEmpty {
                     MacSidebarSectionHeader(
                         title: LocalizedStringKey("Folders"),
                         collapsed: app.listPreferences.homeFoldersCollapsed,
@@ -470,9 +492,6 @@ struct FoldersView: View {
                     }
                     .padding(.top, 10)
                     if !app.listPreferences.homeFoldersCollapsed {
-                        ForEach(orderedHomeSections) { node in
-                            FolderRow(node: node, depth: 0)
-                        }
                         ForEach(topLevelFolders) { node in
                             FolderRow(node: node, depth: 0)
                         }
@@ -1071,10 +1090,24 @@ private struct SectionHeaderInteractionBridge: UIViewRepresentable {
 #if os(macOS)
 private struct MacSidebarSectionHeader: View {
     @Environment(\.colorScheme) private var scheme
-    let title: LocalizedStringKey
+    let title: Text
     let collapsed: Bool
     let accessibilityID: String
     let toggle: () -> Void
+
+    init(title: LocalizedStringKey, collapsed: Bool, accessibilityID: String, toggle: @escaping () -> Void) {
+        self.title = Text(title)
+        self.collapsed = collapsed
+        self.accessibilityID = accessibilityID
+        self.toggle = toggle
+    }
+
+    init(title: String, collapsed: Bool, accessibilityID: String, toggle: @escaping () -> Void) {
+        self.title = Text(title)
+        self.collapsed = collapsed
+        self.accessibilityID = accessibilityID
+        self.toggle = toggle
+    }
 
     var body: some View {
         Button {
@@ -1083,7 +1116,7 @@ private struct MacSidebarSectionHeader: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Text(title)
+                title
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(scheme == .dark ? Color.white.opacity(0.45) : Color.secondary)
                 Spacer(minLength: 4)
@@ -1325,6 +1358,84 @@ private struct MacSidebarSmartRow: View {
             onNewFolder()
         } label: {
             Label("New Folder…", systemImage: "folder.badge.plus")
+        }
+    }
+}
+
+/// A user section header as a peer of the macOS `Folders` header: same small grey label, same right-aligned
+/// chevron, with the section's folders directly underneath instead of a nested grid-icon disclosure row.
+private struct MacSidebarHomeSectionHeader: View {
+    @Environment(FolderDialogCenter.self) private var folderDialogs
+    let node: FolderNode
+    let collapsed: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+
+    var body: some View {
+        MacSidebarSectionHeader(
+            title: PathPolicy.displayName(forFolder: node.path),
+            collapsed: collapsed,
+            accessibilityID: "section.toggle.\(node.path)"
+        ) {
+            toggle()
+        }
+        .contextMenu {
+            sectionMenuItems
+        }
+        .brainFolderDropTarget(
+            destinationFolder: node.path,
+            allowsNoteDrop: false,
+            allowsFolderDrop: true,
+            allowsExternalFileDrop: false
+        )
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder
+    private var sectionMenuItems: some View {
+        Button {
+            folderDialogs.presentCreateFolder(parent: node.path)
+        } label: {
+            Label("New Folder…", systemImage: "folder.badge.plus")
+        }
+
+        Button {
+            folderDialogs.presentCreateSection()
+        } label: {
+            Label("New Section…", systemImage: "tray.full")
+        }
+
+        Divider()
+
+        Button {
+            folderDialogs.presentRename(node, section: true)
+        } label: {
+            Label("Rename Section…", systemImage: "pencil")
+        }
+
+        Button {
+            moveUp()
+        } label: {
+            Label("Move Up", systemImage: "arrow.up")
+        }
+        .disabled(!canMoveUp)
+
+        Button {
+            moveDown()
+        } label: {
+            Label("Move Down", systemImage: "arrow.down")
+        }
+        .disabled(!canMoveDown)
+
+        Divider()
+
+        Button(role: .destructive) {
+            folderDialogs.presentDelete(node, section: true)
+        } label: {
+            Label("Delete Section", systemImage: "trash")
         }
     }
 }

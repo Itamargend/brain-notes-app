@@ -356,7 +356,7 @@ final class EditorSpikeTests: XCTestCase {
         let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
         XCTAssertFalse(folders.contains("route: .allNotes"), "home has no All Notes row on either platform")
         XCTAssertFalse(folders.contains("route: .rootNotes"), "home has no loose-root Notes row on either platform")
-        XCTAssertTrue(folders.contains("home.foldersSection.toggle"), "the Mac sidebar keeps the whole folders area collapsible")
+        XCTAssertTrue(folders.contains("home.foldersSection.toggle"), "the Mac sidebar keeps the ungrouped Folders section collapsible")
         XCTAssertTrue(folders.contains("homeSectionExpansionBinding"), "iPhone home sections collapse")
         XCTAssertTrue(folders.contains("SectionHeaderInteractionBridge"), "iOS 27 section headers use the UIKit interaction bridge")
         XCTAssertTrue(folders.contains("UIContextMenuInteraction"), "long-press section menus do not rely on SwiftUI contextMenu in a List header")
@@ -377,6 +377,38 @@ final class EditorSpikeTests: XCTestCase {
         let menu = bar[commands.lowerBound..<buttons.lowerBound]
         XCTAssertTrue(menu.contains("keyboardShortcut(\"b\""))
         XCTAssertTrue(menu.contains("keyboardShortcut(\"i\""))
+    }
+
+    /// User sections are macOS sidebar peers of `Folders`, not disclosure rows nested inside it. This
+    /// source-level regression test pins the macOS composition without booting a simulator.
+    func testMacSidebarUserSectionsAreTopLevelPeersOfFolders() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
+
+        let peerLoop = try XCTUnwrap(folders.range(of: "ForEach(sections) { node in"))
+        let ungroupedFolders = try XCTUnwrap(folders.range(of: "if !topLevelFolders.isEmpty {", range: peerLoop.lowerBound..<folders.endIndex))
+        XCTAssertLessThan(peerLoop.lowerBound, ungroupedFolders.lowerBound, "user sections are rendered before the ungrouped Folders section, matching Home ordering")
+        XCTAssertTrue(folders.contains("collapsed: isHomeSectionCollapsed(node)"), "macOS section headers use the persisted per-section collapse state")
+        XCTAssertTrue(folders.contains("toggle: { toggleHomeSection(node) }"), "macOS section header chevrons toggle that same state")
+        XCTAssertTrue(folders.contains("ForEach(orderedHomeChildren(node))"), "macOS section folders keep the shared Home folder ordering")
+        let peerContent = String(folders[peerLoop.lowerBound..<ungroupedFolders.lowerBound])
+        XCTAssertTrue(peerContent.contains("SectionRootNotesRow(node: node)"), "notes directly in a section root stay reachable inside the expanded macOS section")
+        XCTAssertFalse(
+            folders.contains("ForEach(orderedHomeSections) { node in\n                        FolderRow(node: node, depth: 0)"),
+            "macOS no longer renders user sections as nested grid-icon folder rows inside Folders"
+        )
+
+        let start = try XCTUnwrap(folders.range(of: "private struct MacSidebarHomeSectionHeader"))
+        let end = try XCTUnwrap(folders.range(of: "\n#endif\n\nextension View", range: start.lowerBound..<folders.endIndex))
+        let macSection = String(folders[start.lowerBound..<end.lowerBound])
+        XCTAssertTrue(macSection.contains("MacSidebarSectionHeader("), "user sections reuse the exact Folders header style")
+        XCTAssertTrue(macSection.contains("accessibilityID: \"section.toggle.\\(node.path)\""), "each macOS section header has a stable section toggle identifier")
+        XCTAssertTrue(macSection.contains("folderDialogs.presentCreateFolder(parent: node.path)"), "section headers keep New Folder in section")
+        XCTAssertTrue(macSection.contains("folderDialogs.presentRename(node, section: true)"), "section headers keep Rename Section")
+        XCTAssertTrue(macSection.contains("folderDialogs.presentDelete(node, section: true)"), "section headers keep Delete Section")
+        XCTAssertTrue(macSection.contains("Label(\"Move Up\", systemImage: \"arrow.up\")"), "section headers expose the shared section reordering")
+        XCTAssertTrue(macSection.contains("allowsNoteDrop: false"), "section headers keep the previous no-note-drop behavior")
+        XCTAssertTrue(macSection.contains("allowsFolderDrop: true"), "section headers remain drop targets for folders")
     }
 
     func testTheNumberedListButtonIsNextToTheBulletedOne() throws {
