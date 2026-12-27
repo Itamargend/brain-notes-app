@@ -194,6 +194,26 @@ final class V16FeaturesTests: XCTestCase {
         XCTAssertEqual(router.content, .inbox)
     }
 
+    func testRouterDerivesTheSourceListFromAWidenedSearchNote() {
+        let folderRouter = Router(usesStack: true)
+        folderRouter.path = [.note("projects/plan.md")]
+        folderRouter.setUsesStack(false)
+        XCTAssertEqual(folderRouter.content, .folder("projects"))
+        XCTAssertEqual(folderRouter.detail, .note("projects/plan.md"))
+
+        let rootRouter = Router(usesStack: true)
+        rootRouter.path = [.note("README.md")]
+        rootRouter.setUsesStack(false)
+        XCTAssertEqual(rootRouter.content, .rootNotes)
+        XCTAssertEqual(rootRouter.detail, .note("README.md"))
+
+        let inboxRouter = Router(usesStack: true)
+        inboxRouter.path = [.note("_inbox/capture.md")]
+        inboxRouter.setUsesStack(false)
+        XCTAssertEqual(inboxRouter.content, .inbox)
+        XCTAssertEqual(inboxRouter.detail, .note("_inbox/capture.md"))
+    }
+
     // MARK: 6. Regression: Reading `isPinned` During View Rendering Never Mutates `@Observable` State
 
     func testIsPinnedDoesNotTriggerSelfInvalidatingObservationLoop() async throws {

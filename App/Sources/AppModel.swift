@@ -4587,11 +4587,37 @@ final class Router {
                     nextDetail = route
                 }
             }
-            content = nextContent ?? content ?? .inbox
+            content = nextContent ?? listRoute(forDetail: nextDetail) ?? content ?? .inbox
             detail = nextDetail
             path = []
             usesStack = false
         }
+    }
+
+    /// The middle-column list that best explains a detail route when a compact stack widens.
+    /// Search can open a note without pushing its source list first, so the note path itself
+    /// is the only reliable evidence for whether that list is a folder, Inbox, or root Notes.
+    private func listRoute(forDetail detail: Route?) -> Route? {
+        guard let detail else { return nil }
+        switch detail {
+        case let .note(path):
+            return listRoute(forNotePath: path)
+        case let .compose(folder, _):
+            guard let folder, !folder.isEmpty else { return .inbox }
+            return PathPolicy.isInbox(folder) ? .inbox : .folder(folder)
+        case .trashedNote:
+            return .trash
+        case .attentionItem:
+            return .attention
+        case .settings, .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
+            return nil
+        }
+    }
+
+    private func listRoute(forNotePath path: String) -> Route {
+        if PathPolicy.isInInbox(path) { return .inbox }
+        let folder = SearchIndex.folder(of: path)
+        return folder.isEmpty ? .rootNotes : .folder(folder)
     }
 
     func open(_ route: Route) {
