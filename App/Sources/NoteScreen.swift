@@ -869,7 +869,7 @@ struct NoteScreen: View {
                             bridge.dismissKeyboard?()
                             showingMoveSheet = true
                         } label: {
-                            Label("Move Note…", systemImage: "folder")
+                            Label("Move to Section…", systemImage: "rectangle.3.group")
                         }
                         .accessibilityIdentifier("note.move")
                     }
@@ -1115,7 +1115,8 @@ extension AttentionItem {
     }
 }
 
-/// Apple Notes–style folder picker for moving an existing note to any folder, Inbox, or the top-level Notes root.
+/// Apple Notes–style folder picker for moving an existing note to Inbox, the top-level Notes root,
+/// or a folder. Underscore sections group their folders without becoming pretend folders themselves.
 struct MoveNoteSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -1135,60 +1136,74 @@ struct MoveNoteSheet: View {
         var depth: Int
     }
 
+    private struct SectionOptions: Identifiable {
+        var id: String { node.path }
+        let node: FolderNode
+        let options: [FolderOption]
+    }
+
     private var currentFolder: String {
         let f = SearchIndex.folder(of: currentPath)
         return PathPolicy.isInbox(f) ? PathPolicy.inboxFolder : f
     }
 
-    private var destinations: [FolderOption] {
-        var out: [FolderOption] = [
+    private var rootDestinations: [FolderOption] {
+        [
             FolderOption(title: String(localized: "Notes"), path: "", systemImage: "note.text", depth: 0),
             FolderOption(title: String(localized: "Inbox"), path: PathPolicy.inboxFolder, systemImage: "tray", depth: 0),
         ]
-        func appendNodes(_ nodes: [FolderNode], depth: Int) {
-            for node in nodes {
-                out.append(FolderOption(title: node.name, path: node.path, systemImage: "folder", depth: depth))
-                appendNodes(node.children, depth: depth + 1)
-            }
+    }
+
+    private func flattened(_ nodes: [FolderNode], depth: Int = 0) -> [FolderOption] {
+        var out: [FolderOption] = []
+        for node in nodes {
+            out.append(FolderOption(
+                title: PathPolicy.displayName(forFolder: node.path),
+                path: node.path,
+                systemImage: "folder",
+                depth: depth
+            ))
+            out.append(contentsOf: flattened(node.children, depth: depth + 1))
         }
-        appendNodes(app.folders, depth: 0)
         return out
+    }
+
+    private var sectionGroups: [SectionOptions] {
+        app.folders.compactMap { node in
+            guard PathPolicy.isSectionFolder(node.path) else { return nil }
+            let options = flattened(node.children)
+            return options.isEmpty ? nil : SectionOptions(node: node, options: options)
+        }
+    }
+
+    private var topLevelFolderOptions: [FolderOption] {
+        flattened(app.folders.filter { !PathPolicy.isSectionFolder($0.path) })
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Section("Choose a Folder") {
-                    ForEach(destinations) { option in
-                        let isCurrent = noteCount == 1 && (PathPolicy.sameLocation(option.path, currentFolder) ||
-                            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder)))
-                        Button {
-                            guard !isCurrent, !isMoving else { return }
-                            isMoving = true
-                            Task {
-                                await onMove(option.path)
-                                dismiss()
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: option.systemImage)
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 22)
-                                Text(option.title)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                        .font(.footnote.weight(.bold))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.leading, CGFloat(option.depth) * 16)
-                            .contentShape(Rectangle())
+                    ForEach(rootDestinations) { option in
+                        destinationRow(option)
+                    }
+                }
+
+                ForEach(sectionGroups) { group in
+                    Section {
+                        ForEach(group.options) { option in
+                            destinationRow(option)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isCurrent || isMoving)
-                        .accessibilityIdentifier("move.dest.\(option.id)")
+                    } header: {
+                        Text(PathPolicy.displayName(forFolder: group.node.path))
+                    }
+                }
+
+                if !topLevelFolderOptions.isEmpty {
+                    Section("Folders") {
+                        ForEach(topLevelFolderOptions) { option in
+                            destinationRow(option)
+                        }
                     }
                 }
             }
@@ -1216,6 +1231,39 @@ struct MoveNoteSheet: View {
             }
             .newFolderPrompt(isPresented: $namingFolder, parent: "")
         }
+    }
+
+    @ViewBuilder
+    private func destinationRow(_ option: FolderOption) -> some View {
+        let isCurrent = noteCount == 1 && (PathPolicy.sameLocation(option.path, currentFolder) ||
+            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder)))
+        Button {
+            guard !isCurrent, !isMoving else { return }
+            isMoving = true
+            Task {
+                await onMove(option.path)
+                dismiss()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: option.systemImage)
+                    .foregroundStyle(.tint)
+                    .frame(width: 22)
+                Text(option.title)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, CGFloat(option.depth) * 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isCurrent || isMoving)
+        .accessibilityIdentifier("move.dest.\(option.id)")
     }
 }
 

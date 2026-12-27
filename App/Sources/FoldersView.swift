@@ -1,10 +1,13 @@
 import BrainNotesKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 enum FolderDialog: Equatable {
     case create(parent: String, section: Bool)
-    case rename(path: String, name: String)
-    case delete(path: String, name: String, totalCount: Int)
+    case rename(path: String, name: String, section: Bool)
+    case delete(path: String, name: String, totalCount: Int, section: Bool)
     case problem(String)
 }
 
@@ -25,13 +28,14 @@ final class FolderDialogCenter {
         active = .create(parent: "", section: true)
     }
 
-    func presentRename(_ node: FolderNode) {
-        input = node.name
-        active = .rename(path: node.path, name: node.name)
+    func presentRename(_ node: FolderNode, section: Bool = false) {
+        input = section ? PathPolicy.displayName(forFolder: node.path) : node.name
+        active = .rename(path: node.path, name: node.name, section: section)
     }
 
-    func presentDelete(_ node: FolderNode) {
-        active = .delete(path: node.path, name: node.name, totalCount: node.totalCount)
+    func presentDelete(_ node: FolderNode, section: Bool = false) {
+        let displayName = section ? PathPolicy.displayName(forFolder: node.path) : node.name
+        active = .delete(path: node.path, name: displayName, totalCount: node.totalCount, section: section)
     }
 
     func presentProblem(_ message: String) {
@@ -53,11 +57,16 @@ private struct FolderDialogHost: ViewModifier {
         switch center.active {
         case .create(_, let section):
             return section ? String(localized: "New Section") : String(localized: "New Folder")
-        case .rename:
-            return String(localized: "Rename Folder")
-        case .delete(_, let name, let totalCount):
-            return totalCount == 0
-                ? String(localized: "Delete empty folder “\(name)”?")
+        case .rename(_, _, let section):
+            return section ? String(localized: "Rename Section") : String(localized: "Rename Folder")
+        case .delete(_, let name, let totalCount, let section):
+            if totalCount == 0 {
+                return section
+                    ? String(localized: "Delete empty section “\(name)”?")
+                    : String(localized: "Delete empty folder “\(name)”?")
+            }
+            return section
+                ? String(localized: "Delete \(totalCount) notes in section \(name)?")
                 : String(localized: "Delete \(totalCount) notes in \(name)?")
         case .problem:
             return String(localized: "Can't Update Folder")
@@ -76,21 +85,21 @@ private struct FolderDialogHost: ViewModifier {
             )) {
                 if let active = center.active {
                     switch active {
-                    case .create(let parent, _):
+                    case .create(let parent, let section):
                         TextField("Name", text: $center.input)
                             .accessibilityIdentifier("folder.new.name")
                         Button("Create") {
-                            create(parent: parent)
+                            create(parent: parent, section: section)
                         }
                         .accessibilityIdentifier("folder.new.create")
                         Button("Cancel", role: .cancel) {}
-                    case .rename(let path, _):
-                        TextField("Folder Name", text: $center.input)
+                    case .rename(let path, _, let section):
+                        TextField("Name", text: $center.input)
                         Button("Rename") {
-                            rename(path: path)
+                            rename(path: path, section: section)
                         }
                         Button("Cancel", role: .cancel) {}
-                    case .delete(let path, _, _):
+                    case .delete(let path, _, _, _):
                         Button("Delete", role: .destructive) {
                             Task { @MainActor in
                                 await app.requestDeleteFolder(path: path)
@@ -107,7 +116,7 @@ private struct FolderDialogHost: ViewModifier {
                     switch active {
                     case .create:
                         Text("Synced directly to your GitHub repository.")
-                    case .delete(_, _, let totalCount) where totalCount > 0:
+                    case .delete(_, _, let totalCount, _) where totalCount > 0:
                         Text("You can Undo for a few seconds after.")
                     case .problem(let message):
                         Text(message)
@@ -118,24 +127,52 @@ private struct FolderDialogHost: ViewModifier {
             }
     }
 
-    private func create(parent: String) {
+    private func validatedSectionStorageName(_ typed: String) -> String? {
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            center.presentProblem(String(localized: "A section needs a name."))
+            return nil
+        }
+        guard let stored = PathPolicy.sectionStorageName(fromTyped: typed) else {
+            center.presentProblem(String(localized: "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved."))
+            return nil
+        }
+        return stored
+    }
+
+    private func create(parent: String, section: Bool) {
         let typed = center.input
         center.input = ""
+        let storageName: String
+        if section {
+            guard let validated = validatedSectionStorageName(typed) else { return }
+            storageName = validated
+        } else {
+            storageName = typed
+        }
         Task { @MainActor in
-            switch await app.createFolder(named: typed, in: parent) {
+            switch await app.createFolder(named: storageName, in: parent) {
             case .success(let path):
-                router.open(.folder(path))
+                if !section {
+                    router.open(.folder(path))
+                }
             case .failure(let problem):
                 center.presentProblem(createProblemText(problem))
             }
         }
     }
 
-    private func rename(path: String) {
+    private func rename(path: String, section: Bool) {
         let typed = center.input
         center.input = ""
+        let storageName: String
+        if section {
+            guard let validated = validatedSectionStorageName(typed) else { return }
+            storageName = validated
+        } else {
+            storageName = typed
+        }
         Task { @MainActor in
-            switch await app.renameFolder(path: path, to: typed) {
+            switch await app.renameFolder(path: path, to: storageName) {
             case .success:
                 break
             case .failure(let problem):
@@ -175,7 +212,44 @@ extension View {
     }
 }
 
-/// Home: Needs attention, Inbox, then collapsible Folders — the same sections on iPhone and Mac.
+private func homeSectionsInOrder(_ folders: [FolderNode], preferences: ListPreferences) -> [FolderNode] {
+    let sections = folders.filter { PathPolicy.isSectionFolder($0.path) }
+    let originalPositions = Dictionary(uniqueKeysWithValues: sections.enumerated().map { ($0.element.path, $0.offset) })
+    let savedPositions = Dictionary(uniqueKeysWithValues: preferences.homeSectionOrder.enumerated().map { ($0.element, $0.offset) })
+    return sections.sorted { lhs, rhs in
+        switch (savedPositions[lhs.path], savedPositions[rhs.path]) {
+        case let (l?, r?):
+            if l != r { return l < r }
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            break
+        }
+        return (originalPositions[lhs.path] ?? 0) < (originalPositions[rhs.path] ?? 0)
+    }
+}
+
+private func homeFoldersInOrder(_ folders: [FolderNode], preferences: ListPreferences) -> [FolderNode] {
+    let savedPositions = Dictionary(uniqueKeysWithValues: preferences.homeFolderOrder.enumerated().map { ($0.element, $0.offset) })
+    let originalPositions = Dictionary(uniqueKeysWithValues: folders.enumerated().map { ($0.element.path, $0.offset) })
+    return folders.sorted { lhs, rhs in
+        switch (savedPositions[lhs.path], savedPositions[rhs.path]) {
+        case let (l?, r?):
+            if l != r { return l < r }
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            break
+        }
+        return (originalPositions[lhs.path] ?? 0) < (originalPositions[rhs.path] ?? 0)
+    }
+}
+
+/// Home: Needs attention, Inbox, then the same collapsible sections and folders on iPhone and Mac.
 struct FoldersView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
@@ -183,18 +257,39 @@ struct FoldersView: View {
     @State private var query = LaunchOptions.current.screen == "search" ? "books" : ""
     @State private var movingNotePath: String?
     @State private var sharingPayload: NoteSharePayload?
+    @State private var isEditingHome = false
 
     var body: some View {
         Group {
-            if router.usesStack, !query.isEmpty {
+            if router.usesStack, !query.isEmpty, !isEditingHome {
                 SearchResultsView(query: query)
             } else {
                 list
             }
         }
-        .navigationTitle("Folders")
+        .toolbarTitleDisplayMode(.inline)
         .modifier(PhoneFolderSearchableModifier(enabled: router.usesStack, query: $query))
         .toolbar {
+            #if os(iOS)
+            if router.usesStack, isEditingHome {
+                ToolbarItem(placement: .topBarLeading) {
+                    homeEditDoneButton
+                }
+            .sharedBackgroundVisibility(.visible)
+            } else {
+                homeToolbarContent
+            }
+            #else
+            homeToolbarContent
+            #endif
+        }
+        .noteContextSheets(movingNotePath: $movingNotePath, sharingPayload: $sharingPayload)
+        .environment(\.bnRequestMoveNote, { path in movingNotePath = path })
+        .environment(\.bnRequestShareNote, { payload in sharingPayload = payload })
+    }
+
+    @ToolbarContentBuilder
+    private var homeToolbarContent: some ToolbarContent {
             ToolbarItem(placement: .statusIcon) {
                 SyncStatusButton()
             }
@@ -222,20 +317,36 @@ struct FoldersView: View {
             #endif
             ToolbarItem(placement: .trailingAction) {
                 Menu {
-                    Menu {
-                        ForEach(app.folders) { section in
-                            Button {
-                                folderDialogs.presentCreateFolder(parent: section.path)
-                            } label: {
-                                Label(section.name, systemImage: "folder")
-                            }
-                            .accessibilityIdentifier("folder.new.folder.destination.\(section.path)")
+                    if orderedHomeSections.isEmpty {
+                        Button {
+                            folderDialogs.presentCreateFolder(parent: "")
+                        } label: {
+                            Label("New Folder", systemImage: "folder")
                         }
-                    } label: {
-                        Label("New Folder", systemImage: "folder")
+                        .accessibilityIdentifier("folder.new.folder")
+                    } else {
+                        Menu {
+                            Button {
+                                folderDialogs.presentCreateFolder(parent: "")
+                            } label: {
+                                Label("Top Level", systemImage: "folder")
+                            }
+                            .accessibilityIdentifier("folder.new.folder.topLevel")
+
+                            Divider()
+                            ForEach(orderedHomeSections) { section in
+                                Button {
+                                    folderDialogs.presentCreateFolder(parent: section.path)
+                                } label: {
+                                    Label(PathPolicy.displayName(forFolder: section.path), systemImage: "folder")
+                                }
+                                .accessibilityIdentifier("folder.new.folder.destination.\(section.path)")
+                            }
+                        } label: {
+                            Label("New Folder", systemImage: "folder")
+                        }
+                        .accessibilityIdentifier("folder.new.folder")
                     }
-                    .accessibilityIdentifier("folder.new.folder")
-                    .disabled(app.folders.isEmpty)
 
                     Button {
                         folderDialogs.presentCreateSection()
@@ -243,8 +354,25 @@ struct FoldersView: View {
                         Label("New Section", systemImage: "rectangle.3.group")
                     }
                     .accessibilityIdentifier("folder.new.section")
+                    #if os(iOS)
+                    if router.usesStack, !orderedHomeSections.isEmpty || !topLevelFolders.isEmpty {
+                        Divider()
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                isEditingHome = true
+                            }
+                        } label: {
+                            Label("Edit", systemImage: "arrow.up.arrow.down")
+                        }
+                        .accessibilityIdentifier("home.edit")
+                    }
+                    #endif
                 } label: {
+                    #if os(iOS)
+                    Label("More", systemImage: "ellipsis")
+                    #else
                     Label("New Folder or Section", systemImage: "folder.badge.plus")
+                    #endif
                 }
                 .accessibilityIdentifier("folder.new")
             }
@@ -273,11 +401,22 @@ struct FoldersView: View {
                 }
             }
             #endif
-        }
-        .noteContextSheets(movingNotePath: $movingNotePath, sharingPayload: $sharingPayload)
-        .environment(\.bnRequestMoveNote, { path in movingNotePath = path })
-        .environment(\.bnRequestShareNote, { payload in sharingPayload = payload })
     }
+
+    #if os(iOS)
+    private var homeEditDoneButton: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.25)) {
+                isEditingHome = false
+            }
+        } label: {
+            Label("Done", systemImage: "checkmark")
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Color.accentColor)
+        .accessibilityIdentifier("home.edit.done")
+    }
+    #endif
 
     @ViewBuilder
     private var list: some View {
@@ -317,7 +456,7 @@ struct FoldersView: View {
                     systemImage: "tray",
                     count: app.inboxCount,
                     accessibilityID: "home.inbox",
-                    onNewFolder: { folderDialogs.presentCreateSection() }
+                    onNewFolder: { folderDialogs.presentCreateFolder(parent: "") }
                 )
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
 
@@ -331,7 +470,10 @@ struct FoldersView: View {
                     }
                     .padding(.top, 10)
                     if !app.listPreferences.homeFoldersCollapsed {
-                        ForEach(app.folders) { node in
+                        ForEach(orderedHomeSections) { node in
+                            FolderRow(node: node, depth: 0)
+                        }
+                        ForEach(topLevelFolders) { node in
                             FolderRow(node: node, depth: 0)
                         }
                     }
@@ -383,7 +525,149 @@ struct FoldersView: View {
     }
     #endif
 
+    private var homeEditList: some View {
+        List {
+            if app.snapshot.attention > 0 {
+                Section {
+                    HomeEditStaticRow(title: String(localized: "Needs attention"), systemImage: "exclamationmark.circle.fill")
+                        .accessibilityIdentifier("home.edit.attention")
+                }
+            }
+            Section {
+                HomeEditStaticRow(title: String(localized: "Inbox"), systemImage: "tray")
+                    .accessibilityIdentifier("home.edit.inbox")
+            }
+            ForEach(orderedHomeSections) { section in
+                let children = orderedHomeChildren(section)
+                if !children.isEmpty {
+                    Section {
+                        ForEach(children) { child in
+                            FolderRow(node: child, isHomeEditing: true)
+                        }
+                        .onMove { source, destination in
+                            moveHomeFolders(in: section.path, from: source, to: destination)
+                        }
+                    } header: {
+                        Text(PathPolicy.displayName(forFolder: section.path))
+                    }
+                }
+            }
+            if !topLevelFolders.isEmpty {
+                Section {
+                    ForEach(topLevelFolders) { node in
+                        FolderRow(node: node, isHomeEditing: true)
+                    }
+                    .onMove(perform: moveTopLevelHomeFolders)
+                } header: {
+                    Text("Folders")
+                }
+            }
+            if !app.trashedNotes.isEmpty {
+                Section {
+                    HomeEditStaticRow(title: String(localized: "Recently Deleted"), systemImage: "trash")
+                        .accessibilityIdentifier("home.edit.trash")
+                }
+            }
+        }
+        .modifier(HomeEditModeModifier())
+        .platformGroupedList()
+        .modifier(CompactHomeSectionSpacing())
+        .accessibilityIdentifier("home.edit.list")
+    }
+
+    private func moveHomeFolders(in parent: String, from source: IndexSet, to destination: Int) {
+        var ordered = parent.isEmpty ? topLevelFolders : (orderedHomeSections.first { $0.path == parent }.map(orderedHomeChildren) ?? [])
+        ordered.move(fromOffsets: source, toOffset: destination)
+        persistHomeFolderOrder(ordered, in: parent)
+    }
+
+    private func moveTopLevelHomeFolders(from source: IndexSet, to destination: Int) {
+        moveHomeFolders(in: "", from: source, to: destination)
+    }
+
+    private func persistHomeFolderOrder(_ ordered: [FolderNode], in parent: String) {
+        var all: [String] = []
+        for section in orderedHomeSections {
+            all.append(contentsOf: (section.path == parent ? ordered : orderedHomeChildren(section)).map(\.path))
+        }
+        if parent.isEmpty {
+            all.append(contentsOf: ordered.map(\.path))
+        } else {
+            all.append(contentsOf: topLevelFolders.map(\.path))
+        }
+        app.updateListPreferences { $0.homeFolderOrder = all }
+    }
+
+    private var orderedHomeSections: [FolderNode] {
+        homeSectionsInOrder(app.folders, preferences: app.listPreferences)
+    }
+
+    private func orderedHomeChildren(_ node: FolderNode) -> [FolderNode] {
+        homeFoldersInOrder(node.children, preferences: app.listPreferences)
+    }
+
+    private func homeSectionExpansionBinding(for node: FolderNode) -> Binding<Bool> {
+        Binding(
+            get: { !isHomeSectionCollapsed(node) },
+            set: { setHomeSection(node, expanded: $0) }
+        )
+    }
+
+    private func isHomeSectionCollapsed(_ node: FolderNode) -> Bool {
+        app.listPreferences.collapsedHomeSections.contains(node.path)
+    }
+
+    private func toggleHomeSection(_ node: FolderNode) {
+        let shouldExpand = isHomeSectionCollapsed(node)
+        setHomeSection(node, expanded: shouldExpand)
+    }
+
+    private func setHomeSection(_ node: FolderNode, expanded: Bool) {
+        app.updateListPreferences { prefs in
+            if let index = prefs.collapsedHomeSections.firstIndex(of: node.path) {
+                if expanded { prefs.collapsedHomeSections.remove(at: index) }
+            } else if !expanded {
+                prefs.collapsedHomeSections.append(node.path)
+            }
+        }
+    }
+
+    private func moveHomeSection(_ node: FolderNode, by offset: Int) {
+        var paths = orderedHomeSections.map(\.path)
+        guard let index = paths.firstIndex(of: node.path) else { return }
+        let target = index + offset
+        guard paths.indices.contains(index), paths.indices.contains(target) else { return }
+        paths.swapAt(index, target)
+        app.updateListPreferences { $0.homeSectionOrder = paths }
+    }
+
+    private var topLevelFolders: [FolderNode] {
+        homeFoldersInOrder(app.folders.filter { !PathPolicy.isSectionFolder($0.path) }, preferences: app.listPreferences)
+    }
+
+    private func homeSectionHeaderRow(_ node: FolderNode) -> some View {
+        let index = orderedHomeSections.firstIndex(of: node) ?? 0
+        return HomeSectionHeader(
+            node: node,
+            collapsed: isHomeSectionCollapsed(node),
+            canMoveUp: index > 0,
+            canMoveDown: index < orderedHomeSections.count - 1,
+            toggle: { toggleHomeSection(node) },
+            moveUp: { moveHomeSection(node, by: -1) },
+            moveDown: { moveHomeSection(node, by: 1) }
+        )
+    }
+
+    @ViewBuilder
     private var phoneList: some View {
+        if isEditingHome {
+            homeEditList
+        } else {
+            homeDisplayList
+        }
+    }
+
+    private var homeDisplayList: some View {
         List {
             if app.snapshot.attention > 0 {
                 Section {
@@ -400,19 +684,19 @@ struct FoldersView: View {
                 .accessibilityIdentifier("home.inbox")
                 .brainFolderDropTarget(destinationFolder: PathPolicy.inboxFolder, allowsFolderDrop: false)
             }
-            if !app.folders.isEmpty {
-                Section {
-                    if !app.listPreferences.homeFoldersCollapsed {
-                        ForEach(app.folders) { FolderRow(node: $0) }
+            ForEach(orderedHomeSections) { node in
+                Section(isExpanded: homeSectionExpansionBinding(for: node)) {
+                    if node.ownCount > 0 {
+                        SectionRootNotesRow(node: node)
                     }
+                    ForEach(orderedHomeChildren(node)) { FolderRow(node: $0) }
                 } header: {
-                    HomeSectionHeader(
-                        title: LocalizedStringKey("Folders"),
-                        collapsed: app.listPreferences.homeFoldersCollapsed,
-                        accessibilityID: "home.foldersSection.toggle"
-                    ) {
-                        app.updateListPreferences { $0.homeFoldersCollapsed.toggle() }
-                    }
+                    homeSectionHeaderRow(node)
+                }
+            }
+            if !topLevelFolders.isEmpty {
+                Section {
+                    ForEach(topLevelFolders) { FolderRow(node: $0) }
                 }
             }
             if !app.trashedNotes.isEmpty {
@@ -449,6 +733,7 @@ struct FoldersView: View {
         }
         .animation(.snappy(duration: 0.28, extraBounce: 0.02), value: app.rootNotes.map { "\($0.path):\($0.isPinned)" })
         .platformGroupedList()
+        .modifier(CompactHomeSectionSpacing())
         .overlay {
             if app.folders.isEmpty, app.rootNotes.isEmpty, app.inboxCount == 0, app.snapshot.state.isBusy {
                 ProgressView("Getting your notes")
@@ -480,6 +765,30 @@ extension View {
         return listStyle(.sidebar)
             .brainSurface(.sidebar)
         #endif
+    }
+}
+
+/// A route to notes stored directly in a section root. Sections normally hold folders, but a repository can
+/// already contain `_Section/note.md`; those notes stay visible in search and must remain reachable from Home.
+private struct SectionRootNotesRow: View {
+    let node: FolderNode
+    var depth: Int = 0
+
+    var body: some View {
+        RouteLink(.folder(node.path), contextRowID: nil, inList: false) {
+            HStack(spacing: 0) {
+                if depth > 0 {
+                    Spacer().frame(width: CGFloat(depth) * 14)
+                }
+                CountRow(
+                    title: String(localized: "Notes"),
+                    systemImage: "note.text",
+                    count: node.ownCount,
+                    leadingChevronSpace: true
+                )
+            }
+        }
+        .accessibilityIdentifier("section.notes.\(node.path)")
     }
 }
 
@@ -531,33 +840,233 @@ struct CountRow: View {
     }
 }
 
-/// Tappable home-section header (iPhone): title plus collapse chevron, mirroring the Pinned header in the note list.
-/// Collapse state lives in `ListPreferences` (`ui-prefs.json`, per repository, wiped on sign-out).
-private struct HomeSectionHeader: View {
-    let title: LocalizedStringKey
-    let collapsed: Bool
-    let accessibilityID: String
-    let toggle: () -> Void
-
-    var body: some View {
-        Button {
-            withAnimation(.snappy(duration: 0.22)) {
-                toggle()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                Spacer()
-                Image(systemName: collapsed ? "chevron.forward" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityID)
+private struct HomeEditModeModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.environment(\.editMode, .constant(.active))
+        #else
+        content
+        #endif
     }
 }
+
+private struct CompactHomeSectionSpacing: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.listSectionSpacing(.compact)
+        #else
+        content
+        #endif
+    }
+}
+
+private struct HomeEditStaticRow: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            Text(title)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+        }
+        .foregroundStyle(.tertiary)
+    }
+}
+
+private struct HomeSectionHeader: View {
+    @Environment(FolderDialogCenter.self) private var folderDialogs
+    @State private var contextMenuPresented = false
+    let node: FolderNode
+    let collapsed: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+
+    private var labelContent: some View {
+        HStack(spacing: 6) {
+            Text(PathPolicy.displayName(forFolder: node.path))
+                .font(.headline)
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Image(systemName: collapsed ? "chevron.forward" : "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    var body: some View {
+        labelContent
+            .opacity(contextMenuPresented ? 0 : 1)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                SectionHeaderInteractionOverlay(
+                    canMoveUp: canMoveUp,
+                    canMoveDown: canMoveDown,
+                    toggle: toggle,
+                    rename: { folderDialogs.presentRename(node, section: true) },
+                    moveUp: moveUp,
+                    moveDown: moveDown,
+                    delete: { folderDialogs.presentDelete(node, section: true) },
+                    setMenuPresented: { contextMenuPresented = $0 },
+                    preview: AnyView(
+                        labelContent
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 44)
+                            .frame(idealWidth: 320)
+                    )
+                )
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(PathPolicy.displayName(forFolder: node.path))
+            .accessibilityHint(collapsed ? String(localized: "Expand Section") : String(localized: "Collapse Section"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("section.toggle.\(node.path)")
+            .brainFolderDropTarget(destinationFolder: node.path, allowsNoteDrop: false, allowsFolderDrop: true, allowsExternalFileDrop: false)
+    }
+}
+
+private struct SectionHeaderInteractionOverlay: View {
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let rename: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    let delete: () -> Void
+    let setMenuPresented: (Bool) -> Void
+    let preview: AnyView
+
+    var body: some View {
+        #if os(iOS)
+        SectionHeaderInteractionBridge(
+            canMoveUp: canMoveUp,
+            canMoveDown: canMoveDown,
+            toggle: toggle,
+            rename: rename,
+            moveUp: moveUp,
+            moveDown: moveDown,
+            delete: delete,
+            setMenuPresented: setMenuPresented,
+            preview: preview
+        )
+        #else
+        EmptyView()
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct SectionHeaderInteractionBridge: UIViewRepresentable {
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let toggle: () -> Void
+    let rename: () -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    let delete: () -> Void
+    let setMenuPresented: (Bool) -> Void
+    let preview: AnyView
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isAccessibilityElement = false
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTap)))
+        view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        context.coordinator.update(self)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.update(self)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
+    }
+
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        private var canMoveUp = false
+        private var canMoveDown = false
+        private var toggle: () -> Void = {}
+        private var rename: () -> Void = {}
+        private var moveUp: () -> Void = {}
+        private var moveDown: () -> Void = {}
+        private var delete: () -> Void = {}
+        private var setMenuPresented: (Bool) -> Void = { _ in }
+        private var preview = AnyView(EmptyView())
+
+        func update(_ bridge: SectionHeaderInteractionBridge) {
+            canMoveUp = bridge.canMoveUp
+            canMoveDown = bridge.canMoveDown
+            toggle = bridge.toggle
+            rename = bridge.rename
+            moveUp = bridge.moveUp
+            moveDown = bridge.moveDown
+            delete = bridge.delete
+            setMenuPresented = bridge.setMenuPresented
+            preview = bridge.preview
+        }
+
+        @objc func didTap() {
+            toggle()
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+            setMenuPresented(true)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+            guard let animator else {
+                setMenuPresented(false)
+                return
+            }
+            let updateMenuPresented = setMenuPresented
+            animator.addCompletion {
+                updateMenuPresented(false)
+            }
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            let preview = preview
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: {
+                let controller = UIHostingController(rootView: preview)
+                controller.view.backgroundColor = .clear
+                controller.preferredContentSize = CGSize(width: 320, height: 44)
+                return controller
+            }, actionProvider: { [weak self] _ in
+                self?.menu()
+            })
+        }
+
+        private func menu() -> UIMenu {
+            let renameAction = action(title: String(localized: "Rename Section…"), systemImage: "pencil", handler: rename)
+            let moveUpAction = action(title: String(localized: "Move Up"), systemImage: "arrow.up", attributes: canMoveUp ? [] : .disabled, handler: moveUp)
+            let moveDownAction = action(title: String(localized: "Move Down"), systemImage: "arrow.down", attributes: canMoveDown ? [] : .disabled, handler: moveDown)
+            let deleteAction = action(title: String(localized: "Delete Section"), systemImage: "trash", attributes: .destructive, handler: delete)
+            let destructiveGroup = UIMenu(options: .displayInline, children: [deleteAction])
+            return UIMenu(children: [renameAction, moveUpAction, moveDownAction, destructiveGroup])
+        }
+
+        private func action(title: String, systemImage: String, attributes: UIAction.Attributes = [], handler: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: systemImage), attributes: attributes) { _ in
+                handler()
+            }
+        }
+    }
+}
+#endif
 
 #if os(macOS)
 private struct MacSidebarSectionHeader: View {
@@ -607,6 +1116,7 @@ private struct MacSidebarRow<MenuContent: View>: View {
     var tint: Color = .accentColor
     let count: Int
     var depth: Int = 0
+    var opensRoute: Bool = true
     var hasChildren: Bool = false
     var isExpanded: Bool = false
     var onToggleExpand: (() -> Void)? = nil
@@ -644,8 +1154,8 @@ private struct MacSidebarRow<MenuContent: View>: View {
         return scheme == .dark ? Color.white.opacity(0.55) : Color.secondary
     }
 
-    private var activePillBlue: Color {
-        scheme == .dark ? Color(red: 0.25, green: 0.46, blue: 0.82) : Color.accentColor
+    private var activePillFill: Color {
+        scheme == .dark ? Color(white: 0.32) : Color.accentColor
     }
 
     var body: some View {
@@ -746,7 +1256,7 @@ private struct MacSidebarRow<MenuContent: View>: View {
                     .frame(width: 15, height: 15)
                 Image(systemName: "ellipsis")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(activePillBlue)
+                    .foregroundStyle(activePillFill)
             }
         } else {
             Image(systemName: "ellipsis.circle")
@@ -758,7 +1268,11 @@ private struct MacSidebarRow<MenuContent: View>: View {
     private func selectRow() {
         app.activePane = .sidebar
         app.macSearchQuery = ""
-        router.open(route)
+        if opensRoute {
+            router.open(route)
+        } else {
+            onToggleExpand?()
+        }
     }
 }
 
@@ -816,6 +1330,17 @@ private struct MacSidebarSmartRow: View {
 }
 #endif
 
+extension View {
+    @ViewBuilder
+    fileprivate func brainFolderDrag(_ path: String, enabled: Bool) -> some View {
+        if enabled {
+            self.draggable(BrainDragPayload.folder(path))
+        } else {
+            self
+        }
+    }
+}
+
 /// A folder, with its subfolders in a disclosure group (iOS) or custom expandable tree row (macOS).
 struct FolderRow: View {
     @Environment(AppModel.self) private var app
@@ -823,6 +1348,7 @@ struct FolderRow: View {
     @Environment(FolderDialogCenter.self) private var folderDialogs
     let node: FolderNode
     var depth: Int = 0
+    var isHomeEditing = false
     /// Loaded for the peek only — the preview itself never touches AppModel.
     @State private var peekNotes: [IndexedNote] = []
 
@@ -830,8 +1356,37 @@ struct FolderRow: View {
         SearchIndex.folder(of: node.path)
     }
 
+    private var sectionMoveDestinations: [FolderNode] {
+        homeSectionsInOrder(app.folders, preferences: app.listPreferences)
+    }
+
     private var isExpandedOnMac: Bool {
-        app.expandedSidebarFolders.contains(node.path)
+        if isTopLevelSection {
+            return !app.listPreferences.collapsedHomeSections.contains(node.path)
+        }
+        return app.expandedSidebarFolders.contains(node.path)
+    }
+
+    private func toggleExpandedOnMac() {
+        if isTopLevelSection {
+            app.updateListPreferences { prefs in
+                if let index = prefs.collapsedHomeSections.firstIndex(of: node.path) {
+                    prefs.collapsedHomeSections.remove(at: index)
+                } else {
+                    prefs.collapsedHomeSections.append(node.path)
+                }
+            }
+            return
+        }
+        if app.expandedSidebarFolders.contains(node.path) {
+            app.expandedSidebarFolders.remove(node.path)
+        } else {
+            app.expandedSidebarFolders.insert(node.path)
+        }
+    }
+
+    private var isTopLevelSection: Bool {
+        depth == 0 && PathPolicy.isSectionFolder(node.path)
     }
 
     var body: some View {
@@ -855,19 +1410,14 @@ struct FolderRow: View {
         MacSidebarRow(
             route: .folder(node.path),
             rowID: "folder:\(node.path)",
-            title: node.name,
-            systemImage: "folder",
+            title: PathPolicy.displayName(forFolder: node.path),
+            systemImage: isTopLevelSection ? "rectangle.3.group" : "folder",
             count: node.totalCount,
             depth: depth,
-            hasChildren: !node.children.isEmpty,
+            opensRoute: !isTopLevelSection,
+            hasChildren: !node.children.isEmpty || node.ownCount > 0,
             isExpanded: isExpandedOnMac,
-            onToggleExpand: {
-                if app.expandedSidebarFolders.contains(node.path) {
-                    app.expandedSidebarFolders.remove(node.path)
-                } else {
-                    app.expandedSidebarFolders.insert(node.path)
-                }
-            },
+            onToggleExpand: { toggleExpandedOnMac() },
             rowAccessibilityIdentifier: "folder.\(node.path)",
             moreButtonIdentifier: "folder.more.\(node.path)"
         ) {
@@ -878,10 +1428,18 @@ struct FolderRow: View {
         } preview: {
             FolderPeekPreview(node: node, notes: peekNotes)
         }
-        .draggable(BrainDragPayload.folder(node.path))
-        .brainFolderDropTarget(destinationFolder: node.path, allowsFolderDrop: true)
+        .brainFolderDrag(node.path, enabled: !isTopLevelSection)
+        .brainFolderDropTarget(
+            destinationFolder: node.path,
+            allowsNoteDrop: !isTopLevelSection,
+            allowsFolderDrop: true,
+            allowsExternalFileDrop: !isTopLevelSection
+        )
 
-        if isExpandedOnMac, !node.children.isEmpty {
+        if isExpandedOnMac, !node.children.isEmpty || node.ownCount > 0 {
+            if node.ownCount > 0 {
+                SectionRootNotesRow(node: node, depth: depth + 1)
+            }
             ForEach(node.children) { child in
                 FolderRow(node: child, depth: depth + 1)
             }
@@ -891,7 +1449,20 @@ struct FolderRow: View {
 
     @ViewBuilder
     private var phoneFolderBranch: some View {
-        if node.children.isEmpty {
+        if isHomeEditing {
+            HStack(spacing: 8) {
+                CountRow(title: PathPolicy.displayName(forFolder: node.path), systemImage: "folder", count: node.totalCount)
+                Menu {
+                    folderMenuItems
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .foregroundStyle(.tint)
+                }
+                .accessibilityLabel(Text("Folder Actions"))
+                .accessibilityIdentifier("home.edit.folder.menu.\(node.path)")
+            }
+            .accessibilityIdentifier("home.edit.folder.\(node.path)")
+        } else if node.children.isEmpty {
             link
         } else {
             DisclosureGroup {
@@ -904,6 +1475,46 @@ struct FolderRow: View {
 
     @ViewBuilder
     private var folderMenuItems: some View {
+        if isTopLevelSection {
+            sectionMenuItems
+        } else {
+            regularFolderMenuItems
+        }
+    }
+
+    @ViewBuilder
+    private var sectionMenuItems: some View {
+        Button {
+            folderDialogs.presentCreateFolder(parent: node.path)
+        } label: {
+            Label("New Folder…", systemImage: "folder.badge.plus")
+        }
+
+        Button {
+            folderDialogs.presentCreateSection()
+        } label: {
+            Label("New Section…", systemImage: "tray.full")
+        }
+
+        Divider()
+
+        Button {
+            folderDialogs.presentRename(node, section: true)
+        } label: {
+            Label("Rename Section…", systemImage: "pencil")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            folderDialogs.presentDelete(node, section: true)
+        } label: {
+            Label("Delete Section", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private var regularFolderMenuItems: some View {
         Button {
             app.clearNoteSelection()
             app.activePane = .editor
@@ -954,6 +1565,23 @@ struct FolderRow: View {
             Label("Move Folder to", systemImage: "folder")
         }
 
+        if !sectionMoveDestinations.isEmpty {
+            Menu {
+                ForEach(sectionMoveDestinations) { section in
+                    Button {
+                        Task { await performMoveFolder(into: section.path) }
+                    } label: {
+                        Label(PathPolicy.displayName(forFolder: section.path), systemImage: "rectangle.3.group")
+                    }
+                    .disabled(sameBytes(section.path, currentParent))
+                    .accessibilityIdentifier("folder.move.section.destination.\(section.path)")
+                }
+            } label: {
+                Label("Move to Section", systemImage: "rectangle.3.group")
+            }
+            .accessibilityIdentifier("folder.move.section")
+        }
+
         Divider()
 
         Button(role: .destructive) {
@@ -966,7 +1594,7 @@ struct FolderRow: View {
     private var link: some View {
         // Menu+preview on the row content inside the link — not on DisclosureGroup / RouteLink.
         RouteLink(.folder(node.path)) {
-            CountRow(title: node.name, systemImage: "folder", count: node.totalCount)
+            CountRow(title: PathPolicy.displayName(forFolder: node.path), systemImage: "folder", count: node.totalCount)
                 .contextMenu {
                     folderMenuItems
                 } preview: {
@@ -1024,7 +1652,7 @@ private struct FolderMoveSubmenuItems: View {
                     Button {
                         onSelect(candidate.path)
                     } label: {
-                        Label(candidate.name, systemImage: "folder")
+                        Label(PathPolicy.displayName(forFolder: candidate.path), systemImage: "folder")
                     }
                     .disabled(sameBytes(candidate.path, currentParent))
                 } else {
@@ -1032,7 +1660,7 @@ private struct FolderMoveSubmenuItems: View {
                         Button {
                             onSelect(candidate.path)
                         } label: {
-                            Label("Move into “\(candidate.name)”", systemImage: "folder")
+                            Label("Move into “\(PathPolicy.displayName(forFolder: candidate.path))”", systemImage: "folder")
                         }
                         .disabled(sameBytes(candidate.path, currentParent))
                         Divider()
@@ -1043,7 +1671,7 @@ private struct FolderMoveSubmenuItems: View {
                             onSelect: onSelect
                         )
                     } label: {
-                        Label(candidate.name, systemImage: "folder")
+                        Label(PathPolicy.displayName(forFolder: candidate.path), systemImage: "folder")
                     }
                 }
             }

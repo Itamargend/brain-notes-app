@@ -434,13 +434,36 @@ import Testing
     }
 
     @Test func whichFoldersCanHoldNotes() {
-        for ok in ["notes", "_inbox", "_inbox/sub", "עברית", "a/b/c"] {
+        for ok in ["notes", "_inbox", "_inbox/sub", "_work", "_work/sub", "עברית", "a/b/c"] {
             #expect(PathPolicy.canHoldNotes(folder: ok), "\(ok)")
         }
         for bad in ["_trash", "_templates", "private", "Private", "notes/private", ".hidden", "ideas.md", "a/IDEAS.MD",
                     "notes/_inbox", String(repeating: "a", count: 300)] {
             #expect(!PathPolicy.canHoldNotes(folder: bad), "\(bad)")
         }
+    }
+
+    @Test func topLevelUnderscoreFoldersAreSections() {
+        #expect(PathPolicy.isSectionFolder("_work"))
+        #expect(!PathPolicy.isSectionFolder("work"))
+        #expect(!PathPolicy.isSectionFolder("_inbox"))
+        #expect(!PathPolicy.isSectionFolder("_trash"))
+        #expect(!PathPolicy.isSectionFolder("_templates"))
+        #expect(!PathPolicy.isSectionFolder("_work/sub"))
+
+        #expect(PathPolicy.isVisible("_work/sub/note.md"))
+        #expect(!PathPolicy.isVisible("_work/_private/note.md"))
+        #expect(!PathPolicy.isVisible("work/_private/note.md"))
+
+        #expect(PathPolicy.displayName(forFolder: "_work") == "work")
+        #expect(PathPolicy.displayName(forFolder: "work") == "work")
+        #expect(PathPolicy.displayName(forFolder: "_work/sub") == "sub")
+        #expect(PathPolicy.sectionStorageName(fromTyped: "Work") == "_Work")
+        #expect(PathPolicy.sectionStorageName(fromTyped: "__Work") == "_Work")
+        #expect(PathPolicy.sectionStorageName(fromTyped: "inbox") == nil)
+        #expect(PathPolicy.sectionStorageName(fromTyped: "trash") == nil)
+        #expect(PathPolicy.sectionStorageName(fromTyped: "templates") == nil)
+        #expect(PathPolicy.sectionStorageName(fromTyped: "capture") == nil)
     }
 }
 

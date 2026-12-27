@@ -813,6 +813,22 @@
         }
       }
     },
+    "A section needs a name.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A section needs a name."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "צריך להזין שם למקטע."
+          }
+        }
+      }
+    },
     "A to Z": {
       "localizations": {
         "en": {
@@ -1981,6 +1997,38 @@
         }
       }
     },
+    "Collapse Folders": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse Folders"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כיווץ תיקיות"
+          }
+        }
+      }
+    },
+    "Collapse Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "כיווץ מקטע"
+          }
+        }
+      }
+    },
     "Column Options": {
       "localizations": {
         "en": {
@@ -2681,6 +2729,78 @@
         }
       }
     },
+    "Delete %lld notes in section %@?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %#@arg1@ in section %2$@?"
+          },
+          "substitutions": {
+            "arg1": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg note"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg notes"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "למחוק %#@arg1@ במקטע ״%2$@״?"
+          },
+          "substitutions": {
+            "arg1": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "many": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg פתקים"
+                    }
+                  },
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "פתק אחד"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg פתקים"
+                    }
+                  },
+                  "two": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "2 פתקים"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Delete %lld notes permanently?": {
       "localizations": {
         "en": {
@@ -2829,6 +2949,22 @@
         }
       }
     },
+    "Delete Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מחיקת המקטע"
+          }
+        }
+      }
+    },
     "Delete Table": {
       "localizations": {
         "en": {
@@ -2873,6 +3009,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "למחוק את התיקיה הריקה ״%@״?"
+          }
+        }
+      }
+    },
+    "Delete empty section “%@”?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete empty section “%@”?"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "למחוק את המקטע הריק ״%@״?"
           }
         }
       }
@@ -3091,6 +3243,12 @@
     },
     "Done": {
       "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fertig"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -3101,6 +3259,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "סיום"
+          }
+        }
+      }
+    },
+    "Edit": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bearbeiten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "עריכה"
           }
         }
       }
@@ -3393,6 +3573,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "הרחבת כל המקטעים"
+          }
+        }
+      }
+    },
+    "Expand Folders": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand Folders"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הרחבת תיקיות"
+          }
+        }
+      }
+    },
+    "Expand Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הרחבת מקטע"
           }
         }
       }
@@ -4507,6 +4719,12 @@
     },
     "More": {
       "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehr"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -4733,6 +4951,54 @@
         }
       }
     },
+    "Move to Folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Folder"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה לתיקיה"
+          }
+        }
+      }
+    },
+    "Move to Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה למקטע"
+          }
+        }
+      }
+    },
+    "Move to Section…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Section…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העברה למקטע…"
+          }
+        }
+      }
+    },
     "Name": {
       "localizations": {
         "en": {
@@ -4781,6 +5047,22 @@
         }
       }
     },
+    "New Folder or Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder or Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "תיקיה או מקטע חדשים"
+          }
+        }
+      }
+    },
     "New Folder…": {
       "localizations": {
         "en": {
@@ -4809,6 +5091,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "פתק חדש"
+          }
+        }
+      }
+    },
+    "New Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מקטע חדש"
+          }
+        }
+      }
+    },
+    "New Section…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Section…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מקטע חדש…"
           }
         }
       }
@@ -6305,6 +6619,38 @@
         }
       }
     },
+    "Rename Section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שינוי שם המקטע"
+          }
+        }
+      }
+    },
+    "Rename Section…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Section…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "שינוי שם המקטע…"
+          }
+        }
+      }
+    },
     "Repositories": {
       "localizations": {
         "en": {
@@ -7605,6 +7951,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "לא ניתן לפתוח מאגר פתקים זה."
+          }
+        }
+      }
+    },
+    "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אי אפשר להשתמש בשם הזה למקטע. Inbox, Trash, Capture ו-Templates שמורים."
           }
         }
       }

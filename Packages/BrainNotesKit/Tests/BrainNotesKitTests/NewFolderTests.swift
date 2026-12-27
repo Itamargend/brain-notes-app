@@ -66,13 +66,16 @@ import Testing
         for typed in ["", "   ", "...", "\u{200F}"] {
             #expect(throws: NoteStore.FolderProblem.noName, "\(typed.debugDescription)") { try store.createFolder(named: typed, in: "") }
         }
-        for typed in ["private", "PRIVATE", "_capture", "_trash", "_hidden", "notes.md", "NOTES.MD"] {
+        for typed in ["private", "PRIVATE", "_capture", "_trash", "notes.md", "NOTES.MD"] {
             #expect(throws: NoteStore.FolderProblem.notAllowed, "\(typed)") { try store.createFolder(named: typed, in: "") }
         }
         // `.git`'s leading dot is cleaned away, so it becomes the ordinary folder `git`.
         #expect(try store.createFolder(named: ".git", in: "") == "git")
+        // A top-level underscore folder is the stored form of a section. Nested underscore folders stay internal.
+        #expect(try store.createFolder(named: "_hidden", in: "") == "_hidden")
+        #expect(throws: NoteStore.FolderProblem.notAllowed) { try store.createFolder(named: "_hidden", in: "git") }
         #expect(throws: NoteStore.FolderProblem.notAllowed) { try store.createFolder(named: "x", in: String(repeating: "long/", count: 200)) }
-        #expect(store.files.emptyFolders() == ["git"], "nothing else reached the disk")
+        #expect(Set(store.files.emptyFolders()) == Set(["git", "_hidden"]), "nothing else reached the disk")
     }
 
     @Test func aNameTakenInAnySpellingIsSaidToBeTaken() throws {

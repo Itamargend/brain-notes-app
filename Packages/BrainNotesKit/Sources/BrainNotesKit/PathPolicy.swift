@@ -27,8 +27,9 @@ public enum PathPolicy {
         return checkPath(path) == nil
     }
 
-    /// Shown in note lists and search: a syncable Markdown note, and no folder starting with `_` except a top-level `_inbox`.
-    /// Attachments sync and can be linked to, but they are not notes and never appear as note rows.
+    /// Shown in note lists and search: a syncable Markdown note in the inbox, a top-level underscore section,
+    /// or ordinary visible folders inside one. Nested underscore folders stay internal. Attachments sync and can
+    /// be linked to, but they are not notes and never appear as note rows.
     ///
     /// The inbox is matched by clash key, not bytes: new notes, captures and conflict copies take the spelling
     /// GitHub already has (`PathIndex.respell`), so a repo with `_Inbox/` gets them there, and they must show.
@@ -47,13 +48,47 @@ public enum PathPolicy {
     private static func hasVisibleFolders(_ path: String) -> Bool {
         let folders = path.split(separator: "/", omittingEmptySubsequences: false).dropLast()
         for (i, seg) in folders.enumerated() where seg.utf8.first == UInt8(ascii: "_") {
-            if !(i == 0 && isInbox(String(seg))) { return false }
+            let folder = String(seg)
+            if i == 0, isInbox(folder) { continue }
+            if i == 0, isSectionFolder(folder) { continue }
+            return false
         }
         return true
     }
 
     public static let inboxFolder = "_inbox"
     public static let trashFolder = "_trash"
+
+    /// A top-level folder whose leading underscore marks it as a section. Inbox and trash keep their
+    /// system meanings and never become sections.
+    public static func isSectionFolder(_ folder: String) -> Bool {
+        guard !folder.isEmpty,
+              !folder.contains("/"),
+              folder.utf8.first == UInt8(ascii: "_"),
+              !isInbox(folder),
+              !isTrash(folder),
+              !sameBytes(foldKey(folder), foldKey("_capture")),
+              !sameBytes(foldKey(folder), foldKey("_templates")) else { return false }
+        return true
+    }
+
+    /// The user-facing name of a folder path: sections hide their storage-only leading underscore.
+    public static func displayName(forFolder folder: String) -> String {
+        let name = folder.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? folder
+        guard isSectionFolder(folder), name.utf8.count > 1 else { return name }
+        return String(name.dropFirst())
+    }
+
+    /// Storage spelling for a typed section name: exactly one leading underscore, with the visible name cleaned.
+    public static func sectionStorageName(fromTyped typed: String) -> String? {
+        guard var visible = folderName(fromTyped: typed) else { return nil }
+        while visible.utf8.first == UInt8(ascii: "_") { visible.removeFirst() }
+        visible = visible.trimmingCharacters(in: .whitespaces)
+        guard !visible.isEmpty else { return nil }
+        let stored = "_" + visible
+        guard isSectionFolder(stored) else { return nil }
+        return stored
+    }
 
     /// `folder` is the inbox in any spelling (`_inbox`, `_Inbox`, `_INBOX`).
     public static func isInbox(_ folder: String) -> Bool { sameBytes(foldKey(folder), foldKey(inboxFolder)) }

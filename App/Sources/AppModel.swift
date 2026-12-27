@@ -2367,6 +2367,15 @@ final class AppModel {
         noteFoldState = updated
     }
 
+    private func rebaseHomeSectionState(fromFolder oldFolder: String, toFolder newFolder: String) {
+        guard !sameBytes(oldFolder, newFolder) else { return }
+        updateListPreferences { prefs in
+            prefs.homeSectionOrder = prefs.homeSectionOrder.map { PathPolicy.sameLocation($0, oldFolder) ? newFolder : $0 }
+            prefs.collapsedHomeSections = prefs.collapsedHomeSections.map { PathPolicy.sameLocation($0, oldFolder) ? newFolder : $0 }
+            prefs.homeFolderOrder = prefs.homeFolderOrder.map { PathPolicy.sameLocation($0, oldFolder) ? newFolder : $0 }
+        }
+    }
+
     // MARK: spotlight
 
     private func canIndexSpotlight(for s: BrainSession) -> Bool {
@@ -3357,6 +3366,7 @@ final class AppModel {
             if !sameBytes(folder, renamed) {
                 recordAction(.renameFolder(from: folder, to: renamed))
                 rebaseFoldState(fromFolder: folder, toFolder: renamed)
+                rebaseHomeSectionState(fromFolder: folder, toFolder: renamed)
             }
             updateRoutesAfterFolderRelocation(from: folder, to: renamed)
             let afterPaths = await notePaths(underFolder: renamed)
@@ -3384,6 +3394,7 @@ final class AppModel {
         }.value
         if case let .success(relocated) = result {
             rebaseFoldState(fromFolder: folder, toFolder: relocated)
+            rebaseHomeSectionState(fromFolder: folder, toFolder: relocated)
             updateRoutesAfterFolderRelocation(from: folder, to: relocated)
             let afterPaths = await notePaths(underFolder: relocated)
             await noteSaved(changedPaths: beforePaths + afterPaths)

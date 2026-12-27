@@ -5,7 +5,9 @@ import SwiftUI
 /// Self-contained — no Observation app environment — so the context-menu preview host cannot fatal
 /// when Observation environment is missing.
 struct NotePeekPreview: View {
+    #if os(macOS)
     @Environment(\.scenePhase) private var scenePhase
+    #endif
     let note: IndexedNote
 
     var body: some View {
@@ -31,9 +33,11 @@ struct NotePeekPreview: View {
         .padding(20)
         .frame(minWidth: 280, idealWidth: 320, maxWidth: 360, minHeight: 280, idealHeight: 420, maxHeight: 520, alignment: .topLeading)
         .brainSurface(.editor)
+        #if os(macOS)
         .overlay {
             if scenePhase != .active { PrivacyCover() }
         }
+        #endif
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("peek.note")
     }
@@ -42,7 +46,9 @@ struct NotePeekPreview: View {
 /// Peek inside a folder: name, count, and optional first notes already loaded by the row.
 /// Takes data in — never reads the app model — so the preview cannot crash the Observation environment.
 struct FolderPeekPreview: View {
+    #if os(macOS)
     @Environment(\.scenePhase) private var scenePhase
+    #endif
     let node: FolderNode
     var notes: [IndexedNote] = []
 
@@ -89,9 +95,11 @@ struct FolderPeekPreview: View {
         .padding(20)
         .frame(minWidth: 280, idealWidth: 320, maxWidth: 360, minHeight: 280, idealHeight: 420, maxHeight: 520, alignment: .topLeading)
         .brainSurface(.editor)
+        #if os(macOS)
         .overlay {
             if scenePhase != .active { PrivacyCover() }
         }
+        #endif
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("peek.folder")
     }

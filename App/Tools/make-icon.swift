@@ -1,31 +1,33 @@
-// Legacy: the AppIcon PNGs are now straight copies of the notepad master (icon-1024-master), not this script's output.
-// Running it would put the old B4 icon back. The in-app BrainMark is the same notepad page
-// (Assets.xcassets/BrainMark.imageset/notepad.png), shown in its own colors, not as a template.
-// Renders the app icon's PNGs from the B4 logo SVGs, 1024 by 1024.
-// iOS and macOS 26: square corners and no alpha, because the system masks the icon and pre-rounded
-// edges interfere with its Liquid Glass treatment. The checked-in Mac slots are scaled copies of the same master.
-// Usage: swift App/Tools/make-icon.swift <folder with B4-cut-out-link-*.svg> App/Assets.xcassets/AppIcon.appiconset
+// From repo root on macOS: swift App/Tools/make-icon.swift
 import AppKit
+import SwiftUI
 
-let source = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let folder = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let masterImage = NSImage(contentsOfFile: "App/Tools/BrainIconFrame110.png")!
 
-func render(_ svg: String, to name: String, rounded: Bool = false) throws {
-    var text = try String(contentsOf: source.appendingPathComponent(svg), encoding: .utf8)
-    if !rounded { text = text.replacingOccurrences(of: #" rx="229.1""#, with: "") }
-    guard let image = NSImage(data: Data(text.utf8)) else { fatalError("can't read \(svg)") }
-    let size = 1024
-    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                        bitmapInfo: (rounded ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue)!
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-    image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
-    NSGraphicsContext.current = nil
-    let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-    try rep.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name))
+@MainActor
+func render(_ path: String, black: Bool = false, side: CGFloat = 696) throws {
+    let ink: Color = black ? .black : .white
+    let stroke = ink.mask {
+        Image(nsImage: masterImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: side, height: side)
+    }
+    .frame(width: side, height: side)
+    let mark = ZStack { stroke }
+        .frame(width: 1024, height: 1024)
+    let renderer = ImageRenderer(content: mark)
+    renderer.scale = 1
+    let rep = NSBitmapImageRep(cgImage: renderer.cgImage!)
+    let target = URL(fileURLWithPath: path)
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try rep.representation(using: .png, properties: [:])!.write(to: target)
 }
 
-try render("B4-cut-out-link-appstore-fullbleed.svg", to: "icon-dark.png")
-try render("B4-cut-out-link-icon-light.svg", to: "icon-light.png")
-try render("B4-cut-out-link-icon-accent.svg", to: "icon-accent.png")
-try render("B4-cut-out-link-icon-dark.svg", to: "icon-mac.png", rounded: true)
+try MainActor.assumeIsolated {
+    try render("App/Brain.icon/Assets/Ink.png", black: true)
+    try render("App/Brain.icon/Assets/Paper.png")
+    try render("App/Assets.xcassets/BrainMark.imageset/orbit.png", black: true)
+    try render("Brand/Brain-white.png", side: 960)
+    try render("Brand/Brain-black.png", black: true, side: 960)
+}

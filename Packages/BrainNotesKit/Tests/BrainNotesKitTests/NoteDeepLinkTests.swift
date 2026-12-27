@@ -109,7 +109,7 @@ import Testing
             "brainnotes://page/private/secret",
             "brainnotes://page/_capture/draft",
             "brainnotes://page/_trash/deleted",
-            "brainnotes://page/_internal/note",
+            "brainnotes://page/projects/_internal/note",
             "brainnotes://page/projects/_folder",
             "brainnotes://page/.md",
             "brainnotes://page/people/.md",
