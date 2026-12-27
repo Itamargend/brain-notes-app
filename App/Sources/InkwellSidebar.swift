@@ -13,10 +13,31 @@ extension EnvironmentValues {
     }
 }
 
+enum InkwellSidebarTab: Hashable, CaseIterable, Identifiable {
+    case notes
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .notes:
+            return "Notes"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .notes:
+            return "note.text"
+        }
+    }
+}
+
 struct InkwellSidebarContainer<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var openProgress: CGFloat = 0
     @State private var isOpen = false
+    @State private var selectedTab: InkwellSidebarTab = .notes
 
     let isAtRoot: Bool
     let content: Content
@@ -41,11 +62,15 @@ struct InkwellSidebarContainer<Content: View>: View {
                 let cornerRadius = 55 * progress
 
                 ZStack(alignment: .leading) {
-                    InkwellSidebarView(topInset: sidebarTopInset, close: closeSidebar)
-                        .frame(width: sidebarWidth)
-                        .frame(maxHeight: .infinity)
-                        .allowsHitTesting(progress > 0)
-                        .gesture(closeDragGesture(width: sidebarWidth))
+                    InkwellSidebarView(
+                        topInset: sidebarTopInset,
+                        selectedTab: selectedTab,
+                        onSelect: selectTab
+                    )
+                    .frame(width: sidebarWidth)
+                    .frame(maxHeight: .infinity)
+                    .allowsHitTesting(progress > 0)
+                    .gesture(closeDragGesture(width: sidebarWidth))
 
                     ZStack {
                         content
@@ -98,6 +123,11 @@ struct InkwellSidebarContainer<Content: View>: View {
                 }
             }
         }
+    }
+
+    private func selectTab(_ tab: InkwellSidebarTab) {
+        selectedTab = tab
+        closeSidebar()
     }
 
     private func updateOpenDrag(_ value: DragGesture.Value, width: CGFloat) {
@@ -166,8 +196,11 @@ struct InkwellSidebarContainer<Content: View>: View {
 }
 
 private struct InkwellSidebarView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let topInset: CGFloat
-    let close: () -> Void
+    let selectedTab: InkwellSidebarTab
+    let onSelect: (InkwellSidebarTab) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -178,29 +211,48 @@ private struct InkwellSidebarView: View {
                 .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44, alignment: .leading)
                 .padding(.top, topInset)
 
-            Button(action: close) {
-                HStack(spacing: 12) {
-                    Image(systemName: "note.text")
-                        .font(.system(size: 19, weight: .regular))
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
-                    Text("Notes")
-                        .font(.body)
-                    Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(InkwellSidebarTab.allCases) { tab in
+                    Button {
+                        onSelect(tab)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 19, weight: .regular))
+                                .frame(width: 24)
+                                .accessibilityHidden(true)
+                            Text(tab.title)
+                                .font(.body)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(tab == selectedTab ? selectedRowFill : Color.clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("inkwell.sidebar.\(tab)")
+                    .padding(.horizontal, 12)
                 }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("inkwell.sidebar.notes")
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 22)
 
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(BrainChrome.groupedCanvas.ignoresSafeArea())
+    }
+
+    private var selectedRowFill: Color {
+        colorScheme == .dark
+            ? Color(red: 0x1F / 255.0, green: 0x1F / 255.0, blue: 0x22 / 255.0)
+            : Color.primary.opacity(0.08)
     }
 }
 
