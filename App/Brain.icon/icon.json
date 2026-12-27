@@ -1,0 +1,20 @@
+{
+  "fill-specializations": [
+    {"value":{"solid":"extended-srgb:0.965,0.957,0.935,1.000"}},
+    {"appearance":"dark","value":{"solid":"extended-srgb:0.065,0.065,0.065,1.000"}}
+  ],
+  "groups": [{
+    "name": "Pencil",
+    "layers": [{
+      "name": "Scramble",
+      "glass": false,
+      "image-name-specializations": [
+        {"value":"Ink.png"},
+        {"appearance":"dark","value":"Paper.png"},
+        {"appearance":"tinted","value":"Paper.png"}
+      ]
+    }],
+    "shadow":{"kind":"neutral","opacity":0.08}
+  }],
+  "supported-platforms":{"squares":"shared"}
+}

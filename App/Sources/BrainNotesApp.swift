@@ -137,9 +137,7 @@ struct BrainNotesApp: App {
     }
 
     private var shouldBlur: Bool {
-        #if os(iOS)
-        PrivacyCoverPolicy.covers(isMac: false, phase: scenePhase, macSettledUnfocused: false, showsNoteContent: true)
-        #else
+        #if os(macOS)
         PrivacyCoverPolicy.covers(
             isMac: true,
             phase: scenePhase,
@@ -147,12 +145,14 @@ struct BrainNotesApp: App {
             showsNoteContent: app.showsNoteContentForPrivacyCover,
             hideWhenInactive: app.listPreferences.hideWhenInactive
         )
+        #else
+        false
         #endif
     }
 }
 
 /// When the privacy cover hides the window.
-/// - iPhone/iPad: whenever the scene is not `.active` (protects the App Switcher snapshot).
+/// - iPhone/iPad: never on leaving `.active`, so the App Switcher snapshot shows the real note content.
 /// - Mac: readable side-by-side by default (`hideWhenInactive == false`). When the user opts in via Settings
 ///   ("Hide notes when inactive"), blurs when in the background or unfocused over note content (leaving
 ///   sign-in, onboarding, and GitHub sheets readable).
@@ -164,7 +164,7 @@ enum PrivacyCoverPolicy {
         showsNoteContent: Bool,
         hideWhenInactive: Bool = false
     ) -> Bool {
-        guard isMac else { return phase != .active }
+        guard isMac else { return false }
         guard hideWhenInactive else { return false }
         if phase == .background { return true }
         return macSettledUnfocused && showsNoteContent
@@ -252,14 +252,9 @@ struct PrivacyCover: View {
 
 private struct SheetPrivacyCoverModifier: ViewModifier {
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
 
     private var shouldCover: Bool {
-        #if os(iOS)
-        return scenePhase != .active || app.isPrivacyCovered
-        #else
-        return app.isPrivacyCovered
-        #endif
+        app.isPrivacyCovered
     }
 
     func body(content: Content) -> some View {
@@ -270,7 +265,7 @@ private struct SheetPrivacyCoverModifier: ViewModifier {
 }
 
 extension View {
-    /// Covers modal sheet content whenever the main privacy cover is active (or iOS leaves `.active`).
+    /// Covers modal sheet content whenever the main privacy cover is active.
     func sheetPrivacyCover() -> some View {
         modifier(SheetPrivacyCoverModifier())
     }
@@ -288,6 +283,9 @@ struct LaunchOptions: Sendable {
     var hebrew = false
     /// `-BNPhoneLayout`: the iPhone's NavigationStack layout, in a phone-sized Mac window.
     var phoneLayout = false
+    /// `-BNScrollProbe`: in the demo editor, drop the keyboard after opening and scroll back to the note's very
+    /// start — the canonical rest position, for screenshots of the chrome geometry that autofocus would disturb.
+    var scrollProbe = false
     /// Debug-only isolated demo directory. Ignored unless this launch is already a demo, and ignored in Release.
     /// Double-click with no arguments is the normal app: live notes stay in Application Support/Brain, and the
     /// Keychain is the live one. A demo launch without this still uses Application Support/BrainDemo, which is
@@ -306,6 +304,7 @@ struct LaunchOptions: Sendable {
         demo = arguments.contains("-BNDemoFixtures") || environment["BN_DEMO"] == "1" || onboardingStep != nil || opensSampleNotes || isEditorSpike
         hebrew = arguments.contains("-BNHebrew")
         phoneLayout = arguments.contains("-BNPhoneLayout")
+        scrollProbe = arguments.contains("-BNScrollProbe")
         previewRoot = Self.validatedPreviewRoot(demo: demo, arguments: arguments, environment: environment)
         #else
         _ = (arguments, environment)

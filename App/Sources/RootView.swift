@@ -12,6 +12,7 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
     @AppStorage(AppModel.onboardedKey) private var onboarded = false
+    @State private var folderDialogs = FolderDialogCenter()
 
     /// First-run is over when either the view's defaults or the model recorded it.
     private var finishedFirstRun: Bool {
@@ -29,14 +30,14 @@ struct RootView: View {
             } else {
                 switch app.phase {
                 case .loading, .needsSignIn, .needsRepoSelection:
-                    ProgressView().accessibilityIdentifier("loading")
+                    ProgressView().controlSize(.large).accessibilityIdentifier("loading")
                 case let .failed(message):
                     ContentUnavailableView("Brain Notes can't open", systemImage: "exclamationmark.triangle", description: Text(message))
                 case .ready:
                     if let issue = app.repoIssue {
                         RepoIssueView(issue: issue)
                     } else if app.isAwaitingOwnerVerificationAtLaunch {
-                        ProgressView().accessibilityIdentifier("loading")
+                        ProgressView().controlSize(.large).accessibilityIdentifier("loading")
                     } else if router.usesStack {
                         StackRoot()
                             .overlay {
@@ -51,6 +52,8 @@ struct RootView: View {
                 }
             }
         }
+        .progressViewStyle(BrainProgressStyle())
+        .folderDialogHost(folderDialogs)
         .sheet(isPresented: $app.showSignIn) {
             SignInView()
                 #if os(macOS)
@@ -387,7 +390,7 @@ struct RouteScreen: View {
         case .rootNotes:
             NoteListView(folder: "", title: String(localized: "Notes"))
         case let .folder(path):
-            NoteListView(folder: path, title: path.split(separator: "/").last.map(String.init) ?? path)
+            NoteListView(folder: path, title: PathPolicy.displayName(forFolder: path))
         case .inbox:
             NoteListView(folder: PathPolicy.inboxFolder, title: String(localized: "Inbox"))
         case .trash:
@@ -620,7 +623,7 @@ struct MacSelectionPillModifier: ViewModifier {
             return .clear
         case .activeAccent:
             return scheme == .dark
-                ? Color(red: 0.25, green: 0.46, blue: 0.82)
+                ? Color(white: 0.32)
                 : Color.accentColor
         case .inactiveNeutral:
             return scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.075)
@@ -655,7 +658,7 @@ struct MacSelectionPillModifier: ViewModifier {
             .overlay {
                 if isContextMenuTarget {
                     if selectionState == .activeAccent {
-                        // Crisp white inner ring inset slightly inside the blue pill, matching Apple Notes.
+                        // Crisp white inner ring inset slightly inside the selected pill, matching Apple Notes.
                         RoundedRectangle(cornerRadius: max(0, cornerRadius - 1.5), style: .continuous)
                             .strokeBorder(Color.white.opacity(0.95), lineWidth: 2)
                             .padding(1.5)

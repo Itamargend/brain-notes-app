@@ -149,12 +149,12 @@ struct NoteListView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
+    @Environment(FolderDialogCenter.self) private var folderDialogs
     let folder: String
     let title: String
     @State private var notes: [IndexedNote] = []
     @State private var subfolders: [FolderNode] = []
     @State private var loaded = false
-    @State private var namingFolder = false
     @State private var query = ""
     @State private var movingNotePath: String?
     @State private var sharingPayload: NoteSharePayload?
@@ -224,12 +224,19 @@ struct NoteListView: View {
             }
         }
         .navigationTitle(navigationHeaderTitle)
+        #if os(macOS)
         .navigationSubtitle(loaded && !isSelectingNotes ? noteCountSubtitle : "")
+        #else
+        // Big first, the way a folder opens in Apple Notes: the name only shrinks into the bar when it scrolls
+        // out of sight, never before. Two iOS 26 rules shape this: the toolbar-title API is the one it listens
+        // to, and a navigation subtitle — however useful the count — forces the compact centered title and
+        // forbids the large one entirely, so the phone leaves it out.
+        .toolbarTitleDisplayMode(.large)
+        #endif
         #if os(iOS)
         .modifier(PhoneListSearchableModifier(enabled: router.usesStack, query: $query))
         #endif
         .toolbar { toolbarContent }
-        .newFolderPrompt(isPresented: $namingFolder, parent: isAllNotes || PathPolicy.isInbox(folder) ? "" : folder)
         .noteContextSheets(movingNotePath: $movingNotePath, sharingPayload: $sharingPayload)
         .sheet(isPresented: $showingBatchMoveSheet) {
             let batchPaths = isSelectingNotes ? Array(selectedOnPhone) : Array(app.selectedNotePaths)
@@ -284,7 +291,7 @@ struct NoteListView: View {
         if router.usesStack {
             ToolbarItem(placement: .trailingAction) {
                 Button {
-                    namingFolder = true
+                    folderDialogs.presentCreateFolder(parent: isAllNotes || PathPolicy.isInbox(folder) ? "" : folder)
                 } label: {
                     Label("New Folder", systemImage: "folder.badge.plus")
                 }
@@ -341,7 +348,7 @@ struct NoteListView: View {
 
                 if !isAllNotes {
                     Button {
-                        namingFolder = true
+                        folderDialogs.presentCreateFolder(parent: isAllNotes || PathPolicy.isInbox(folder) ? "" : folder)
                     } label: {
                         Label("New Folder", systemImage: "folder.badge.plus")
                     }
@@ -397,7 +404,7 @@ struct NoteListView: View {
             if !isAllNotes, !PathPolicy.isInbox(folder) {
                 Divider()
                 Button {
-                    namingFolder = true
+                    folderDialogs.presentCreateFolder(parent: isAllNotes || PathPolicy.isInbox(folder) ? "" : folder)
                 } label: {
                     Label("New Subfolder…", systemImage: "folder.badge.plus")
                 }
@@ -964,17 +971,17 @@ struct NoteLinkRow: View {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
 
-            Button {
-                requestMoveNote?(note.path)
-            } label: {
-                Label("Move", systemImage: "folder")
-            }
-
             Button(role: .destructive) {
                 Task { await app.requestDelete(paths: [note.path]) }
             } label: {
                 Label("Delete", systemImage: "trash")
             }
+        }
+
+        Button {
+            requestMoveNote?(note.path)
+        } label: {
+            Label("Move to Section", systemImage: "rectangle.3.group")
         }
 
         Button {
@@ -1007,6 +1014,17 @@ struct NoteLinkRow: View {
         let batch = targets.count > 1
         let anyUnpinned = batch ? targets.contains { !app.isPinned($0) } : !note.isPinned
         let anyVisible = batch ? targets.contains { !app.isHidden($0) } : !note.isHidden
+        let moveToDestination: (String) -> Void = { dest in
+            Task {
+                let moved = await app.moveNotes(paths: targets, toFolder: dest)
+                if moved.count == 1, case .note = router.detail {
+                    router.detail = nil
+                }
+            }
+        }
+        let singleCurrentFolder: String? = batch ? nil : SearchIndex.folder(of: note.path)
+        let sectionNodes = app.folders.filter { PathPolicy.isSectionFolder($0.path) }
+        let normalFolderNodes = app.folders.filter { !PathPolicy.isSectionFolder($0.path) }
 
         Button {
             Task { await app.setPinned(anyUnpinned, paths: targets) }
@@ -1081,35 +1099,35 @@ struct NoteLinkRow: View {
 
         Divider()
 
+        if !sectionNodes.isEmpty {
+            Menu {
+                NoteMoveSectionSubmenuItems(nodes: sectionNodes, currentFolder: singleCurrentFolder, onSelect: moveToDestination)
+            } label: {
+                Label("Move to Section", systemImage: "rectangle.3.group")
+            }
+        }
+
         Menu {
-            let singleCurrentFolder: String? = batch ? nil : SearchIndex.folder(of: note.path)
             Button {
-                Task { _ = await app.moveNotes(paths: targets, toFolder: PathPolicy.inboxFolder) }
+                moveToDestination(PathPolicy.inboxFolder)
             } label: {
                 Label("Inbox", systemImage: "tray")
             }
             .disabled(singleCurrentFolder.map(PathPolicy.isInbox) == true)
 
             Button {
-                Task { _ = await app.moveNotes(paths: targets, toFolder: "") }
+                moveToDestination("")
             } label: {
                 Label("Notes", systemImage: "note.text")
             }
             .disabled(singleCurrentFolder == "")
 
-            if !app.folders.isEmpty {
+            if !normalFolderNodes.isEmpty {
                 Divider()
-                NoteMoveSubmenuItems(nodes: app.folders, currentFolder: singleCurrentFolder) { dest in
-                    Task {
-                        let moved = await app.moveNotes(paths: targets, toFolder: dest)
-                        if moved.count == 1, case .note = router.detail {
-                            router.detail = nil
-                        }
-                    }
-                }
+                NoteMoveSubmenuItems(nodes: normalFolderNodes, currentFolder: singleCurrentFolder, onSelect: moveToDestination)
             }
         } label: {
-            Label("Move to", systemImage: "folder")
+            Label("Move to Folder", systemImage: "folder")
         }
 
         Divider()
@@ -1148,6 +1166,27 @@ struct NoteLinkRow: View {
     }
 }
 
+private struct NoteMoveSectionSubmenuItems: View {
+    let nodes: [FolderNode]
+    let currentFolder: String?
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        ForEach(nodes) { sectionNode in
+            if sectionNode.children.isEmpty {
+                Label(PathPolicy.displayName(forFolder: sectionNode.path), systemImage: "rectangle.3.group")
+                    .disabled(true)
+            } else {
+                Menu {
+                    NoteMoveSubmenuItems(nodes: sectionNode.children, currentFolder: currentFolder, onSelect: onSelect)
+                } label: {
+                    Label(PathPolicy.displayName(forFolder: sectionNode.path), systemImage: "rectangle.3.group")
+                }
+            }
+        }
+    }
+}
+
 private struct NoteMoveSubmenuItems: View {
     let nodes: [FolderNode]
     let currentFolder: String?
@@ -1160,7 +1199,7 @@ private struct NoteMoveSubmenuItems: View {
                 Button {
                     onSelect(folderNode.path)
                 } label: {
-                    Label(folderNode.name, systemImage: "folder")
+                    Label(PathPolicy.displayName(forFolder: folderNode.path), systemImage: "folder")
                 }
                 .disabled(isCurrent)
             } else {
@@ -1168,13 +1207,13 @@ private struct NoteMoveSubmenuItems: View {
                     Button {
                         onSelect(folderNode.path)
                     } label: {
-                        Label(folderNode.name, systemImage: "folder")
+                        Label(PathPolicy.displayName(forFolder: folderNode.path), systemImage: "folder")
                     }
                     .disabled(isCurrent)
                     Divider()
                     NoteMoveSubmenuItems(nodes: folderNode.children, currentFolder: currentFolder, onSelect: onSelect)
                 } label: {
-                    Label(folderNode.name, systemImage: "folder")
+                    Label(PathPolicy.displayName(forFolder: folderNode.path), systemImage: "folder")
                 }
             }
         }
@@ -1244,7 +1283,7 @@ struct NoteRow: View {
         guard showsFolderSubtitle || envShowsFolder else { return nil }
         if note.folder.isEmpty { return String(localized: "Notes") }
         if PathPolicy.isInbox(note.folder) { return String(localized: "Inbox") }
-        return note.folder.split(separator: "/").last.map(String.init) ?? note.folder
+        return PathPolicy.displayName(forFolder: note.folder)
     }
 
     var body: some View {

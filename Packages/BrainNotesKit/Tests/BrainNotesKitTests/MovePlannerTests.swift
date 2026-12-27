@@ -46,6 +46,22 @@ import Testing
         #expect(try MovePlanner.free("Ideas/x.md", t.index(), isNote: true) == "Ideas/x.md", "the sentinel is no note's name")
     }
 
+    @Test func sectionFoldersAreMoveDestinationsWithoutBecomingOrdinaryFolders() throws {
+        #expect(try MovePlanner.destination("_work/ideas") == "_work/ideas")
+        #expect(throws: MoveProblem.notAllowed("_work/_private")) { try MovePlanner.destination("_work/_private") }
+
+        let notes = tree(["todo.md", "_work/ideas/existing.md"])
+        let notePlan = try MovePlanner.note("todo.md", into: "_work/ideas", notes)
+        #expect(notePlan.items.map(\.to) == ["_work/ideas/todo.md"])
+        #expect(throws: MoveProblem.notAllowed("_work")) { try MovePlanner.note("todo.md", into: "_work", notes) }
+
+        let folders = tree(["notes/a.md", "_work/ideas/existing.md"])
+        let folderPlan = try MovePlanner.folder("notes", into: "_work", folders)
+        #expect(folderPlan.items.map(\.to) == ["_work/notes/a.md"])
+        #expect(folderPlan.folder == MoveResult.Move(from: "notes", to: "_work/notes"))
+        #expect(throws: MoveProblem.notAllowed("_work")) { try MovePlanner.folder("_work", into: "notes", folders) }
+    }
+
     @Test func nfdIsMadeNfcAndTakesTheExistingSpelling() throws {
         let t = tree(["Caf\u{E9}/a.md", "todo.md"])
         let plan = try MovePlanner.note("todo.md", into: "Cafe\u{301}", t)

@@ -258,8 +258,10 @@ import Testing
         #expect(!LegacyBrainMigration.itemExistsNoFollow(matchingLegacy))
         #expect(!LegacyBrainMigration.itemExistsNoFollow(otherLegacy))
         #expect(fm.fileExists(atPath: numericFolder.path))
+        #if canImport(Darwin)
         let brainValues = try URL(fileURLWithPath: brain.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(brainValues.isExcludedFromBackup == true)
+        #endif
 
         // Open verified session for `alice/notes` (repoId 7001), sync, and verify NOTHING from the legacy folders appeared.
         let fake = FakeGitHub(files: [("existing.md", "# Remote existing\n")])

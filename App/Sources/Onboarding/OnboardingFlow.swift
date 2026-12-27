@@ -151,9 +151,9 @@ private struct StartView: View {
         OnboardingPage(id: id) {
             VStack(spacing: 22) {
                 VStack(spacing: 12) {
-                    NotepadMark()
+                    BrainMark(side: 76, animated: true)
                     Text("Welcome to Brain Notes")
-                        .font(.title.bold())
+                        .font(.system(.title, design: .serif, weight: .medium))
                         .multilineTextAlignment(.center)
                 }
                 VStack(alignment: .leading, spacing: 14) {
@@ -206,25 +206,6 @@ private struct StartView: View {
     }
 }
 
-/// The approved notepad page: black top band, punched dots, white paper, gray rules.
-/// Original colors, so it is not tinted into the old accent mark.
-private struct NotepadMark: View {
-    private let side: CGFloat = 76
-
-    var body: some View {
-        Image("BrainMark")
-            .resizable()
-            .interpolation(.high)
-            .scaledToFit()
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: side * 0.22, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: side * 0.22, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
-            }
-            .accessibilityHidden(true)
-    }
-}
 
 private struct FeatureRow: View {
     let symbol: String
@@ -1071,7 +1052,7 @@ private struct ChooseNotesRepoRow: View {
 
     private var badgeForeground: Color {
         guard repo.isPrivate else { return .secondary }
-        if isCurrent { return .white }
+        if isCurrent { return scheme == .dark ? .black : .white }
         return Color("AccentColor")
     }
 }
@@ -1113,11 +1094,11 @@ struct OnboardingPage<Content: View, Bottom: View>: View {
 /// The filled pills of the mockups, with the same look on iPhone and Mac.
 struct OnboardingButtonStyle: ButtonStyle {
     enum Kind {
-        /// The main action: slate blue.
+        /// The main action: ink.
         case accent
         /// Sign in with GitHub: black in light mode, white in dark.
         case ink
-        /// The other way forward: slate blue on a neutral fill.
+        /// The other way forward: ink on a neutral fill.
         case quiet
     }
 
@@ -1140,7 +1121,6 @@ struct OnboardingButtonStyle: ButtonStyle {
 
     private var inverse: Color { colorScheme == .dark ? .black : .white }
 
-    /// The dark slate blue is light: black text on it reads 7.5:1, white only 2.8:1.
     private var foreground: Color {
         switch kind {
         case .accent, .ink: inverse

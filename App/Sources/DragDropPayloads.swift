@@ -79,7 +79,9 @@ enum ExternalNoteFileReader {
 struct BrainFolderDropModifier: ViewModifier {
     @Environment(AppModel.self) private var app
     let destinationFolder: String
+    let allowsNoteDrop: Bool
     let allowsFolderDrop: Bool
+    let allowsExternalFileDrop: Bool
     var cornerRadius: CGFloat = 8
 
     @State private var isInternalDropTargeted = false
@@ -102,7 +104,7 @@ struct BrainFolderDropModifier: ViewModifier {
                 guard let payload = items.first else { return false }
                 switch payload {
                 case let .notes(paths):
-                    guard !paths.isEmpty else { return false }
+                    guard allowsNoteDrop, !paths.isEmpty else { return false }
                     Task {
                         _ = await app.moveNotes(paths: paths, toFolder: destinationFolder)
                     }
@@ -125,6 +127,7 @@ struct BrainFolderDropModifier: ViewModifier {
                 isInternalDropTargeted = targeted
             }
             .dropDestination(for: URL.self) { urls, _ in
+                guard allowsExternalFileDrop else { return false }
                 let fileURLs = urls.filter(\.isFileURL)
                 guard !fileURLs.isEmpty else { return false }
                 Task {
@@ -138,7 +141,19 @@ struct BrainFolderDropModifier: ViewModifier {
 }
 
 extension View {
-    func brainFolderDropTarget(destinationFolder: String, allowsFolderDrop: Bool = true, cornerRadius: CGFloat = 8) -> some View {
-        modifier(BrainFolderDropModifier(destinationFolder: destinationFolder, allowsFolderDrop: allowsFolderDrop, cornerRadius: cornerRadius))
+    func brainFolderDropTarget(
+        destinationFolder: String,
+        allowsNoteDrop: Bool = true,
+        allowsFolderDrop: Bool = true,
+        allowsExternalFileDrop: Bool = true,
+        cornerRadius: CGFloat = 8
+    ) -> some View {
+        modifier(BrainFolderDropModifier(
+            destinationFolder: destinationFolder,
+            allowsNoteDrop: allowsNoteDrop,
+            allowsFolderDrop: allowsFolderDrop,
+            allowsExternalFileDrop: allowsExternalFileDrop,
+            cornerRadius: cornerRadius
+        ))
     }
 }

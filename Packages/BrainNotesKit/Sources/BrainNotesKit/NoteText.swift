@@ -600,9 +600,15 @@ extension NoteText {
         let (_, body) = split(fullText)
         let plain = cleanShareText(fullText)
         var words = 0
+        #if canImport(Darwin)
         plain.enumerateSubstrings(in: plain.startIndex..<plain.endIndex, options: [.byWords, .substringNotRequired]) { _, _, _, _ in
             words += 1
         }
+        #else
+        words = plain.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count { token in
+            token.contains { $0.isLetter || $0.isNumber }
+        }
+        #endif
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let chars = plain.count
         let charsNoSpaces = plain.unicodeScalars.reduce(into: 0) { count, scalar in

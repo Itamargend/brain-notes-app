@@ -498,12 +498,12 @@ struct PhoneFormatSheetView: View {
             perform(action)
         } label: {
             content()
-                .foregroundStyle(.white.opacity(isDisabled ? 0.35 : 1))
+                .foregroundStyle((isCurrent ? Color.black : Color.white).opacity(isDisabled ? 0.35 : 1))
                 .padding(.horizontal, 14)
                 .frame(height: 38)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(isCurrent ? Color.accentColor : Color.clear)
+                        .fill(isCurrent ? Color.white : Color.clear)
                 )
                 .contentShape(Capsule())
         }
@@ -793,11 +793,11 @@ struct LinkEditorSheet: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(canCommit ? Color.white : Color.white.opacity(0.28))
+                        .foregroundStyle(canCommit ? Color.black : Color.white.opacity(0.28))
                         .frame(width: 34, height: 34)
                         .background(
                             Circle()
-                                .fill(canCommit ? Color.accentColor : Color.white.opacity(0.09))
+                                .fill(canCommit ? Color.white : Color.white.opacity(0.09))
                         )
                         .contentShape(Circle())
                 }

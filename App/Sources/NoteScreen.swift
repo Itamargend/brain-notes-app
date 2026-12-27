@@ -321,6 +321,13 @@ struct NoteScreen: View {
                         }
                     },
                     autoSortCheckedTasks: app.listPreferences.autoSortCheckedTasks,
+                    timestamp: AppleNotesDateFormat.editorHeaderString(for: editedDate),
+                    onTimestampTap: {
+                        bridge.restoreKeyboardAfterSheet = false
+                        bridge.showFormatPopover = false
+                        bridge.dismissKeyboard?()
+                        showingNoteInfo = true
+                    },
                     onEdit: { model.userEdited($0, app: app) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -330,8 +337,9 @@ struct NoteScreen: View {
                 // text view makes room for them itself: `Coordinator.keyboardMoved`.
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 // Edge to edge under the navigation bar and the bottom bar: the system bars stay glass, the note
-                // scrolls beneath them and the automatic iOS scroll edge effect fades it out — no hard black cuts.
-                // `contentInsetAdjustmentBehavior` is `.automatic`, so the text view insets the content itself.
+                // scrolls beneath them and the soft scroll edge effect dissolves it — no hard black cuts. The room
+                // for the bars is the coordinator's doing (`MarkdownTextView.applyVerticalInsets`): the system's own
+                // adjustment does not reach through the representable.
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
                 #endif
                 if let path = model.path {
@@ -605,33 +613,22 @@ struct NoteScreen: View {
         }
     }
 
+    /// While the keyboard is up the bar's trailing side belongs to the Done check alone — share and the more menu
+    /// step back out until it drops, the way Apple Notes clears the bar for writing.
+    private var editingWithKeyboard: Bool {
+        #if os(iOS)
+        bridge.isKeyboardActive || bridge.showFormatPopover
+        #else
+        false
+        #endif
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         #if os(iOS)
         ToolbarItem(placement: .statusIcon) {
             statusButtonView
         }
         .sharedBackgroundVisibility(.hidden)
-        if model.loaded, !model.missing {
-            // The date rides in the bar itself: the note scrolls edge to edge beneath the glass, so the fixed
-            // header row it replaces would have cut the text off hard.
-            ToolbarItem(placement: .principal) {
-                Button {
-                    bridge.restoreKeyboardAfterSheet = false
-                    bridge.showFormatPopover = false
-                    bridge.dismissKeyboard?()
-                    showingNoteInfo = true
-                } label: {
-                    Text(AppleNotesDateFormat.editorHeaderString(for: editedDate))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Note Info"))
-                .accessibilityIdentifier("note.timestamp")
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
         #else
         ToolbarItem(placement: .automatic) {
             statusButtonView
@@ -688,7 +685,7 @@ struct NoteScreen: View {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
         #endif
-        if model.loaded, !model.missing {
+        if model.loaded, !model.missing, !editingWithKeyboard {
             ToolbarItemGroup(placement: .trailingAction) {
                 ShareLink(
                     item: model.cleanShareText,
@@ -844,7 +841,7 @@ struct NoteScreen: View {
                             bridge.dismissKeyboard?()
                             showingMoveSheet = true
                         } label: {
-                            Label("Move Note…", systemImage: "folder")
+                            Label("Move to Section…", systemImage: "rectangle.3.group")
                         }
                         .accessibilityIdentifier("note.move")
                     }
@@ -1090,7 +1087,8 @@ extension AttentionItem {
     }
 }
 
-/// Apple Notes–style folder picker for moving an existing note to any folder, Inbox, or the top-level Notes root.
+/// Apple Notes–style folder picker for moving an existing note to Inbox, the top-level Notes root,
+/// or a folder. Underscore sections group their folders without becoming pretend folders themselves.
 struct MoveNoteSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -1110,60 +1108,74 @@ struct MoveNoteSheet: View {
         var depth: Int
     }
 
+    private struct SectionOptions: Identifiable {
+        var id: String { node.path }
+        let node: FolderNode
+        let options: [FolderOption]
+    }
+
     private var currentFolder: String {
         let f = SearchIndex.folder(of: currentPath)
         return PathPolicy.isInbox(f) ? PathPolicy.inboxFolder : f
     }
 
-    private var destinations: [FolderOption] {
-        var out: [FolderOption] = [
+    private var rootDestinations: [FolderOption] {
+        [
             FolderOption(title: String(localized: "Notes"), path: "", systemImage: "note.text", depth: 0),
             FolderOption(title: String(localized: "Inbox"), path: PathPolicy.inboxFolder, systemImage: "tray", depth: 0),
         ]
-        func appendNodes(_ nodes: [FolderNode], depth: Int) {
-            for node in nodes {
-                out.append(FolderOption(title: node.name, path: node.path, systemImage: "folder", depth: depth))
-                appendNodes(node.children, depth: depth + 1)
-            }
+    }
+
+    private func flattened(_ nodes: [FolderNode], depth: Int = 0) -> [FolderOption] {
+        var out: [FolderOption] = []
+        for node in nodes {
+            out.append(FolderOption(
+                title: PathPolicy.displayName(forFolder: node.path),
+                path: node.path,
+                systemImage: "folder",
+                depth: depth
+            ))
+            out.append(contentsOf: flattened(node.children, depth: depth + 1))
         }
-        appendNodes(app.folders, depth: 0)
         return out
+    }
+
+    private var sectionGroups: [SectionOptions] {
+        app.folders.compactMap { node in
+            guard PathPolicy.isSectionFolder(node.path) else { return nil }
+            let options = flattened(node.children)
+            return options.isEmpty ? nil : SectionOptions(node: node, options: options)
+        }
+    }
+
+    private var topLevelFolderOptions: [FolderOption] {
+        flattened(app.folders.filter { !PathPolicy.isSectionFolder($0.path) })
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Section("Choose a Folder") {
-                    ForEach(destinations) { option in
-                        let isCurrent = noteCount == 1 && (PathPolicy.sameLocation(option.path, currentFolder) ||
-                            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder)))
-                        Button {
-                            guard !isCurrent, !isMoving else { return }
-                            isMoving = true
-                            Task {
-                                await onMove(option.path)
-                                dismiss()
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: option.systemImage)
-                                    .foregroundStyle(.tint)
-                                    .frame(width: 22)
-                                Text(option.title)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                        .font(.footnote.weight(.bold))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.leading, CGFloat(option.depth) * 16)
-                            .contentShape(Rectangle())
+                    ForEach(rootDestinations) { option in
+                        destinationRow(option)
+                    }
+                }
+
+                ForEach(sectionGroups) { group in
+                    Section {
+                        ForEach(group.options) { option in
+                            destinationRow(option)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isCurrent || isMoving)
-                        .accessibilityIdentifier("move.dest.\(option.id)")
+                    } header: {
+                        Text(PathPolicy.displayName(forFolder: group.node.path))
+                    }
+                }
+
+                if !topLevelFolderOptions.isEmpty {
+                    Section("Folders") {
+                        ForEach(topLevelFolderOptions) { option in
+                            destinationRow(option)
+                        }
                     }
                 }
             }
@@ -1191,6 +1203,39 @@ struct MoveNoteSheet: View {
             }
             .newFolderPrompt(isPresented: $namingFolder, parent: "")
         }
+    }
+
+    @ViewBuilder
+    private func destinationRow(_ option: FolderOption) -> some View {
+        let isCurrent = noteCount == 1 && (PathPolicy.sameLocation(option.path, currentFolder) ||
+            (PathPolicy.isInbox(option.path) && PathPolicy.isInbox(currentFolder)))
+        Button {
+            guard !isCurrent, !isMoving else { return }
+            isMoving = true
+            Task {
+                await onMove(option.path)
+                dismiss()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: option.systemImage)
+                    .foregroundStyle(.tint)
+                    .frame(width: 22)
+                Text(option.title)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, CGFloat(option.depth) * 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isCurrent || isMoving)
+        .accessibilityIdentifier("move.dest.\(option.id)")
     }
 }
 

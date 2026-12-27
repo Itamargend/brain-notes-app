@@ -572,7 +572,9 @@ import Testing
         // List preferences persist inside store.root/ui-prefs.json without UserDefaults.
         let prefsStore = FileListPreferencesStore(store: s)
         #expect(ListPreferences().hideWhenInactive == false)
-        let custom = ListPreferences(sortBy: .title, newestFirst: false, titleAscending: false, groupByDate: false, pinnedCollapsed: true, hideWhenInactive: true)
+        var custom = ListPreferences(sortBy: .title, newestFirst: false, titleAscending: false, groupByDate: false, pinnedCollapsed: true, hideWhenInactive: true)
+        custom.collapsedHomeSections = ["_work"]
+        custom.homeSectionOrder = ["_work"]
         prefsStore.save(custom)
         #expect(prefsStore.load() == custom)
         // Legacy ui-prefs.json without hideWhenInactive decodes cleanly with hideWhenInactive == false.
