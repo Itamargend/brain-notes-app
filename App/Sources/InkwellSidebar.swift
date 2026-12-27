@@ -62,12 +62,8 @@ struct InkwellSidebarContainer<Content: View>: View {
             GeometryReader { proxy in
                 let width = proxy.size.width
                 let height = proxy.size.height
-                let topInset = proxy.safeAreaInsets.top
-                let bottomInset = proxy.safeAreaInsets.bottom
-                let contentHeight = max(height - topInset - bottomInset, 0)
                 let sidebarWidth = width * 0.84
                 let progress = clamped(openProgress)
-                let cornerRadius = 55 * progress
 
                 ZStack(alignment: .leading) {
                     InkwellSidebarView(
@@ -75,16 +71,12 @@ struct InkwellSidebarContainer<Content: View>: View {
                         selectedTab: selectedTab,
                         onSelect: selectTab
                     )
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
+                    .frame(width: sidebarWidth, height: height)
                     .allowsHitTesting(progress > 0)
 
                     ZStack {
                         content
-                            .frame(width: width, height: contentHeight)
-                            .padding(.top, topInset)
-                            .padding(.bottom, bottomInset)
-                            .frame(width: width, height: height, alignment: .top)
+                            .frame(width: width, height: height)
                             .allowsHitTesting(progress == 0)
 
                         if progress > 0 {
@@ -102,11 +94,12 @@ struct InkwellSidebarContainer<Content: View>: View {
                         }
                     }
                     .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .overlay {
+                    .background(BrainChrome.groupedCanvas.opacity(progress))
+                    .clipped()
+                    .overlay(alignment: .leading) {
                         if colorScheme == .dark {
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12 * progress), lineWidth: 0.75)
+                            Color.white.opacity(0.12 * progress)
+                                .frame(width: 0.75)
                                 .allowsHitTesting(false)
                         }
                     }
