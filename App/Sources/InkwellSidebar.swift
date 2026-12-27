@@ -14,6 +14,7 @@ extension EnvironmentValues {
 }
 
 struct InkwellSidebarContainer<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @State private var openProgress: CGFloat = 0
     @State private var isOpen = false
 
@@ -30,8 +31,7 @@ struct InkwellSidebarContainer<Content: View>: View {
             let width = proxy.size.width
             let sidebarWidth = width * 0.84
             let progress = clamped(openProgress)
-            let scale = 1 - (0.05 * progress)
-            let cornerRadius = 28 * progress
+            let cornerRadius = 36 * progress
 
             ZStack(alignment: .leading) {
                 InkwellSidebarView(topInset: proxy.safeAreaInsets.top, close: closeSidebar)
@@ -46,17 +46,24 @@ struct InkwellSidebarContainer<Content: View>: View {
                         .allowsHitTesting(progress == 0)
 
                     if progress > 0 {
-                        Color.black.opacity(0.22 * progress)
-                            .contentShape(Rectangle())
-                            .gesture(closeDragGesture(width: sidebarWidth))
-                            .onTapGesture(perform: closeSidebar)
+                        ZStack {
+                            Color.black.opacity(0.14 * progress)
+
+                            if colorScheme == .dark {
+                                Color(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0)
+                                    .opacity(progress)
+                                    .blendMode(.lighten)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(closeDragGesture(width: sidebarWidth))
+                        .onTapGesture(perform: closeSidebar)
                     }
                 }
                 .frame(width: width, height: proxy.size.height)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .scaleEffect(scale, anchor: .leading)
                 .offset(x: sidebarWidth * progress)
-                .shadow(color: .black.opacity(0.18 * progress), radius: 24, x: -8, y: 0)
+                .shadow(color: .black.opacity(0.28 * progress), radius: 18, x: -10, y: 0)
             }
             .frame(width: width, height: proxy.size.height)
             .clipped()
