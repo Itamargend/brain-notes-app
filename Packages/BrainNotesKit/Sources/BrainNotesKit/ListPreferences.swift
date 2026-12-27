@@ -27,7 +27,7 @@ public struct ListPreferences: Codable, Sendable, Equatable {
     public var spotlightIndexingEnabled: Bool
     /// Automatically move ticked checklist items (`- [x]`) to the bottom of their list (ON by default, matching Apple Notes).
     public var autoSortCheckedTasks: Bool
-    /// Home screen: the whole folders area collapsed (currently the macOS sidebar; OFF by default).
+    /// Home screen: the macOS sidebar's ungrouped `Folders` section collapsed (OFF by default).
     public var homeFoldersCollapsed: Bool
     /// Home screen: top-level sections currently collapsed by the user.
     public var collapsedHomeSections: [String]
