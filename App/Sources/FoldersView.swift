@@ -476,6 +476,20 @@ struct FoldersView: View {
                     )
                 }
 
+                MacSidebarRow(
+                    route: .graph,
+                    rowID: "smart:graph",
+                    title: String(localized: "Graph"),
+                    systemImage: "circle.hexagongrid",
+                    count: 0,
+                    showsCount: false,
+                    showsMenu: false,
+                    rowAccessibilityIdentifier: "home.graph",
+                    moreButtonIdentifier: "sidebar.more.smart:graph"
+                ) {
+                    EmptyView()
+                }
+
                 ForEach(sections) { node in
                     MacSidebarHomeSectionHeader(
                         node: node,
@@ -727,6 +741,12 @@ struct FoldersView: View {
                     }
                     .accessibilityIdentifier("home.rootNotes")
                 }
+                if !router.usesStack {
+                    RouteLink(.graph) {
+                        CountRow(title: String(localized: "Graph"), systemImage: "circle.hexagongrid", count: nil)
+                    }
+                    .accessibilityIdentifier("home.graph")
+                }
             }
             ForEach(orderedHomeSections) { node in
                 Section(isExpanded: homeSectionExpansionBinding(for: node)) {
@@ -842,7 +862,7 @@ struct CountRow: View {
     let title: String
     let systemImage: String
     var tint: Color = .accentColor
-    let count: Int
+    let count: Int?
     var leadingChevronSpace: Bool = false
     /// The icon column grows with the text, so titles stay lined up at large sizes.
     @ScaledMetric private var iconWidth: CGFloat = 22
@@ -876,9 +896,11 @@ struct CountRow: View {
                 .foregroundStyle(titleInk)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(count, format: .number)
-                .foregroundStyle(countInk)
-                .monospacedDigit()
+            if let count {
+                Text(count, format: .number)
+                    .foregroundStyle(countInk)
+                    .monospacedDigit()
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -1175,6 +1197,8 @@ private struct MacSidebarRow<MenuContent: View>: View {
     let count: Int
     var depth: Int = 0
     var opensRoute: Bool = true
+    var showsCount: Bool = true
+    var showsMenu: Bool = true
     var hasChildren: Bool = false
     var isExpanded: Bool = false
     var onToggleExpand: (() -> Void)? = nil
@@ -1186,7 +1210,7 @@ private struct MacSidebarRow<MenuContent: View>: View {
     @ScaledMetric private var iconWidth: CGFloat = 20
 
     private var isSelected: Bool {
-        router.content == route || router.detail == route
+        router.isSidebarSelection(route)
     }
 
     private var selectionState: RowSelectionState {
@@ -1257,12 +1281,12 @@ private struct MacSidebarRow<MenuContent: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(count)")
+            .accessibilityLabel(showsCount ? "\(title), \(count)" : title)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier(rowAccessibilityIdentifier)
 
             ZStack(alignment: .trailing) {
-                if showsMoreButton {
+                if showsMenu, showsMoreButton {
                     Menu {
                         menuContent()
                     } label: {
@@ -1276,7 +1300,7 @@ private struct MacSidebarRow<MenuContent: View>: View {
                     .fixedSize()
                     .accessibilityLabel(String(localized: "Actions for \(title)"))
                     .accessibilityIdentifier(moreButtonIdentifier)
-                } else {
+                } else if showsCount {
                     Text(count, format: .number)
                         .font(.subheadline)
                         .foregroundStyle(countInk)
@@ -1326,6 +1350,9 @@ private struct MacSidebarRow<MenuContent: View>: View {
     private func selectRow() {
         app.activePane = .sidebar
         app.macSearchQuery = ""
+        if route == .graph {
+            app.clearNoteSelection()
+        }
         if opensRoute {
             router.open(route)
         } else {

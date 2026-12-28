@@ -3721,6 +3721,22 @@
         }
       }
     },
+    "Fit Graph": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fit Graph"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "התאמת הגרף"
+          }
+        }
+      }
+    },
     "Folder Name": {
       "localizations": {
         "en": {
@@ -4053,6 +4069,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "‏GitHub הפסיק לאשר את ההתחברות הזו. הפתקים שלך נשארים במכשיר הזה."
+          }
+        }
+      }
+    },
+    "Graph": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graph"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "גרף"
           }
         }
       }
@@ -5571,6 +5603,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "הפתקים עוברים ישירות מהמכשיר הזה אל GitHub. אין שרת של Brain Notes."
+          }
+        }
+      }
+    },
+    "Notes you link together will appear here.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes you link together will appear here."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתקים מקושרים יופיעו כאן."
           }
         }
       }

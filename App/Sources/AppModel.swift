@@ -2594,6 +2594,24 @@ final class AppModel {
         await backlinkBuildTask?.value
     }
 
+    /// Builds the immutable note graph for the current backlink revision. Resolution and layout run off the main
+    /// actor; the view recomputes only when `backlinkRevision` changes.
+    func makeGraphSnapshot() async -> NoteGraphSnapshot? {
+        guard let s = session else { return nil }
+        await waitForBacklinks()
+        guard session === s else { return nil }
+        let indexed = await s.store.index.notes()
+        guard session === s else { return nil }
+        let notes = indexed.compactMap { note -> NoteGraphInput? in
+            guard PathPolicy.isVisible(note.path), !FolderPlaceholder.isPlaceholder(note.path) else { return nil }
+            return NoteGraphInput(path: note.path, title: note.title, folder: note.folder)
+        }
+        let links = backlinkIndex
+        return await Task.detached(priority: .utility) {
+            NoteGraphSnapshot(notes: notes, index: links)
+        }.value
+    }
+
     /// All visible notes containing a `[[wikilink]]` resolving to `path`.
     func backlinks(for path: String) -> [BacklinkItem] {
         guard let s = session else { return [] }
@@ -4573,6 +4591,13 @@ private final class BackgroundTaskBox: @unchecked Sendable {
 }
 #endif
 
+/// The destination represented by the root of the compact navigation stack. Notes and Graph are peers there;
+/// on wide layouts Graph is a sidebar-selected detail instead.
+enum TopLevelDestination: Hashable {
+    case notes
+    case graph
+}
+
 /// Navigation for both layouts: a stack on iPhone, three columns on Mac.
 enum Route: Hashable {
     case allNotes
@@ -4586,12 +4611,14 @@ enum Route: Hashable {
     case compose(folder: String?, id: UUID)
     case attention
     case attentionItem(Int64)
+    case graph
     case settings
 }
 
 @MainActor @Observable
 final class Router {
     private(set) var usesStack: Bool
+    var topLevelDestination: TopLevelDestination = .notes
     var path: [Route] = []
     /// Mac and iPad regular width: middle column (a list) and right column (a note or a detail).
     var content: Route?
@@ -4603,12 +4630,24 @@ final class Router {
     func setUsesStack(_ stack: Bool) {
         guard usesStack != stack else { return }
         if stack {
-            var nextPath: [Route] = []
-            if let c = content { nextPath.append(c) }
-            if let d = detail { nextPath.append(d) }
-            path = nextPath
+            if detail == .graph {
+                // Compact Graph is a root destination, not a list pushed on top of Notes.
+                topLevelDestination = .graph
+                path = []
+            } else {
+                var nextPath: [Route] = []
+                if let c = content { nextPath.append(c) }
+                if let d = detail { nextPath.append(d) }
+                path = nextPath
+            }
             usesStack = true
         } else {
+            if topLevelDestination == .graph, path.isEmpty {
+                content = content ?? .inbox
+                detail = .graph
+                usesStack = false
+                return
+            }
             var nextContent: Route?
             var nextDetail: Route?
             for route in path {
@@ -4616,13 +4655,14 @@ final class Router {
                 case .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
                     nextContent = route
                     nextDetail = nil
-                case .note, .trashedNote, .compose, .attentionItem, .settings:
+                case .note, .trashedNote, .compose, .attentionItem, .graph, .settings:
                     nextDetail = route
                 }
             }
             content = nextContent ?? listRoute(forDetail: nextDetail) ?? content ?? .inbox
             detail = nextDetail
             path = []
+            topLevelDestination = nextDetail == .graph ? .graph : .notes
             usesStack = false
         }
     }
@@ -4643,7 +4683,7 @@ final class Router {
             return .trash
         case .attentionItem:
             return .attention
-        case .settings, .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
+        case .settings, .graph, .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
             return nil
         }
     }
@@ -4655,16 +4695,48 @@ final class Router {
     }
 
     func open(_ route: Route) {
+        if route == .graph {
+            showTopLevel(.graph)
+            return
+        }
         if usesStack {
             path.append(route)
             return
         }
         switch route {
         case .allNotes, .rootNotes, .folder, .inbox, .trash, .attention:
+            topLevelDestination = .notes
             content = route
             detail = nil
-        case .note, .trashedNote, .compose, .attentionItem, .settings:
+        case .graph:
+            topLevelDestination = .graph
             detail = route
+        case .note, .trashedNote, .compose, .attentionItem, .settings:
+            topLevelDestination = .notes
+            detail = route
+        }
+    }
+
+    /// Sidebar rows highlight the current list or detail. Graph is a peer of Notes, so while it is open it owns
+    /// the single top-level selection even though the wide layout keeps its list column visible behind it.
+    func isSidebarSelection(_ route: Route) -> Bool {
+        if topLevelDestination == .graph { return route == .graph }
+        return content == route || detail == route
+    }
+
+    /// Selects a peer of Notes without pushing it. Compact layouts swap the navigation root; wide layouts show
+    /// Graph in the detail column and leave the current list context intact.
+    func showTopLevel(_ destination: TopLevelDestination) {
+        topLevelDestination = destination
+        if usesStack {
+            path = []
+            return
+        }
+        switch destination {
+        case .notes:
+            if detail == .graph { detail = nil }
+        case .graph:
+            detail = .graph
         }
     }
 
@@ -4679,6 +4751,7 @@ final class Router {
     }
 
     func reset() {
+        topLevelDestination = .notes
         path = []
         content = nil
         detail = nil
@@ -4714,6 +4787,8 @@ final class Router {
             open(.compose(folder: nil, id: UUID()))
         case "inbox":
             open(.inbox)
+        case "graph":
+            showTopLevel(.graph)
         case "attention":
             open(.attention)
         case "conflict":

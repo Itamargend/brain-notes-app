@@ -15,13 +15,16 @@ extension EnvironmentValues {
 
 enum InkwellSidebarTab: Hashable, CaseIterable, Identifiable {
     case notes
+    case graph
 
     var id: Self { self }
 
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
         case .notes:
             return "Notes"
+        case .graph:
+            return "Graph"
         }
     }
 
@@ -29,6 +32,22 @@ enum InkwellSidebarTab: Hashable, CaseIterable, Identifiable {
         switch self {
         case .notes:
             return "note.text"
+        case .graph:
+            return "circle.hexagongrid"
+        }
+    }
+
+    var destination: TopLevelDestination {
+        switch self {
+        case .notes: .notes
+        case .graph: .graph
+        }
+    }
+
+    init(destination: TopLevelDestination) {
+        switch destination {
+        case .notes: self = .notes
+        case .graph: self = .graph
         }
     }
 }
@@ -40,9 +59,9 @@ private enum InkwellSidebarDragMode: Equatable {
 
 struct InkwellSidebarContainer<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(Router.self) private var router
     @State private var openProgress: CGFloat = 0
     @State private var isOpen = false
-    @State private var selectedTab: InkwellSidebarTab = .notes
     @State private var sidebarDragMode: InkwellSidebarDragMode?
     @State private var sidebarDragStartProgress: CGFloat = 0
     @GestureState private var isSidebarDragActive = false
@@ -68,7 +87,7 @@ struct InkwellSidebarContainer<Content: View>: View {
                 ZStack(alignment: .leading) {
                     InkwellSidebarView(
                         topInset: sidebarTopInset,
-                        selectedTab: selectedTab,
+                        selectedTab: InkwellSidebarTab(destination: router.topLevelDestination),
                         onSelect: selectTab
                     )
                     .frame(width: sidebarWidth, height: height)
@@ -128,7 +147,7 @@ struct InkwellSidebarContainer<Content: View>: View {
     }
 
     private func selectTab(_ tab: InkwellSidebarTab) {
-        selectedTab = tab
+        router.showTopLevel(tab.destination)
         closeSidebar()
     }
 

@@ -29,6 +29,7 @@
 		2E088A91A702390FDF8986A4 /* EditorSpike.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FD230108DC042DC8CD0AA49 /* EditorSpike.swift */; };
 		2FCFCD12F7C71BCF01464099 /* BlackHoleDelete.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09DEEE4052D895032F9C411 /* BlackHoleDelete.swift */; };
 		361C1454218CA1C26AEFB3B5 /* FoldersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A59CE46BE9E005805AB2A7EF /* FoldersView.swift */; };
+		6F4A4F7D3B2044E8A7D2A901 /* GraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F4A4F7D3B2044E8A7D2A902 /* GraphView.swift */; };
 		398D17726CCEC73D7BD0F36F /* PeekPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E682649B64F1999E094ECEB /* PeekPreviews.swift */; };
 		39F44EF2C042B9EA25F4F4B3 /* DeepLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54A49A1769B32403EDBEAFCA /* DeepLinkTests.swift */; };
 		3C6008620CABCCB68807AB36 /* V16FeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9680E23A26A2F0B302FC2399 /* V16FeaturesTests.swift */; };
@@ -141,6 +142,7 @@
 		9943864196A3EDB1ED6490F8 /* OnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlow.swift; sourceTree = "<group>"; };
 		9E682649B64F1999E094ECEB /* PeekPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeekPreviews.swift; sourceTree = "<group>"; };
 		A59CE46BE9E005805AB2A7EF /* FoldersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoldersView.swift; sourceTree = "<group>"; };
+		6F4A4F7D3B2044E8A7D2A902 /* GraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphView.swift; sourceTree = "<group>"; };
 		ACB45D0A812B3FEEFC14E0E5 /* MarkdownViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownViews.swift; sourceTree = "<group>"; };
 		AFB55B7E5E64A263A7009BA3 /* TableGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableGridTests.swift; sourceTree = "<group>"; };
 		B0B766096A0912D8E2EAE1D0 /* BrainChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainChrome.swift; sourceTree = "<group>"; };
@@ -295,6 +297,7 @@
 				6FD230108DC042DC8CD0AA49 /* EditorSpike.swift */,
 				25B1BB4B21AD253958750E25 /* EditorToolbar.swift */,
 				A59CE46BE9E005805AB2A7EF /* FoldersView.swift */,
+				6F4A4F7D3B2044E8A7D2A902 /* GraphView.swift */,
 				7F93E7E07C70676E11505B97 /* InAppWebSession.swift */,
 				0209F1E52B32DAEA53A5500F /* InkwellSidebar.swift */,
 				92A5531DFFAD17E4C41B14AF /* LivePreview.swift */,
@@ -541,6 +544,7 @@
 				2E088A91A702390FDF8986A4 /* EditorSpike.swift in Sources */,
 				EC2889B8C8B576139C35F24B /* EditorToolbar.swift in Sources */,
 				361C1454218CA1C26AEFB3B5 /* FoldersView.swift in Sources */,
+				6F4A4F7D3B2044E8A7D2A901 /* GraphView.swift in Sources */,
 				681D342D3AC8F9D80E4F1BF4 /* InAppWebSession.swift in Sources */,
 				5EE17480EA7B6BCC4BC4E062 /* InkwellSidebar.swift in Sources */,
 				AACA5284DD1CE83E3A379590 /* LivePreview.swift in Sources */,

@@ -242,9 +242,15 @@ private struct StackRoot: View {
     var body: some View {
         @Bindable var router = router
         let navigation = NavigationStack(path: $router.path) {
-            FoldersView()
-                // The id gives each route its own screen state: a reused screen would show the previous note.
-                .navigationDestination(for: Route.self) { RouteScreen(route: $0).id($0) }
+            Group {
+                if router.topLevelDestination == .graph {
+                    GraphView()
+                } else {
+                    FoldersView()
+                }
+            }
+            // The id gives each route its own screen state: a reused screen would show the previous note.
+            .navigationDestination(for: Route.self) { RouteScreen(route: $0).id($0) }
         }
         #if os(iOS)
         InkwellSidebarContainer(isAtRoot: router.path.isEmpty) {
@@ -426,6 +432,8 @@ struct RouteScreen: View {
             NoteScreen(newNoteIn: folder)
         case .attention:
             AttentionListView()
+        case .graph:
+            GraphView()
         case let .attentionItem(id):
             AttentionDetailView(id: id)
         case .settings:
@@ -743,7 +751,7 @@ struct RouteLink<Label: View>: View {
     }
 
     private var isSelected: Bool {
-        router.content == route || router.detail == route
+        router.isSidebarSelection(route)
     }
 
     private var selectionState: RowSelectionState {
