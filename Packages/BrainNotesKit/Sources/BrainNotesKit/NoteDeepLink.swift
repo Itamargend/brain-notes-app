@@ -12,7 +12,7 @@ import Foundation
 /// - Raw percent-encoded path segments are checked BEFORE decoding to block `%2f`, `%5c`, `%00`, `%2e`, `..`, `.`,
 ///   leading/trailing slashes, empty segments, and malformed percent escapes.
 /// - Decoded paths are verified against `PathPolicy.isVisible`, `!FolderPlaceholder.isPlaceholder`, and `FileStore.nameFits`
-///   so hidden/internal repo files (`.git`, `private/`, `_capture/`, `_trash/`, `_templates/`, `_folder.md`) can never be addressed.
+///   so hidden/internal repo files (`.git`, `private/`, `_capture/`, `_trash/`, `_folder.md`) can never be addressed.
 /// - Resolution runs strictly against the already-synced local `SearchIndex` paths (never `FileManager` and never GitHub).
 public struct NoteDeepLink: Sendable, Equatable {
     public static let scheme = "brainnotes"

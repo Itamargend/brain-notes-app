@@ -174,9 +174,11 @@ struct NoteListView: View {
     private var isAllNotes: Bool { folder == Self.allNotesToken }
 
     private var composeFolder: String? {
-        if isAllNotes || folder.isEmpty || PathPolicy.isInbox(folder) {
+        if isAllNotes || PathPolicy.isInbox(folder) {
             return nil
         }
+        // The root list intentionally passes the empty string rather than nil: nil is the app's Inbox default,
+        // while empty is a real vault-root destination.
         return folder
     }
 
@@ -1023,8 +1025,8 @@ struct NoteLinkRow: View {
             }
         }
         let singleCurrentFolder: String? = batch ? nil : SearchIndex.folder(of: note.path)
-        let sectionNodes = app.folders.filter { PathPolicy.isSectionFolder($0.path) }
-        let normalFolderNodes = app.folders.filter { !PathPolicy.isSectionFolder($0.path) }
+        let sectionNodes = app.folders.filter(\.isTopLevelSection)
+        let normalFolderNodes = app.folders.filter { !$0.isTopLevelSection }
 
         Button {
             Task { await app.setPinned(anyUnpinned, paths: targets) }
@@ -1058,7 +1060,7 @@ struct NoteLinkRow: View {
 
         Button {
             let folder = SearchIndex.folder(of: note.path)
-            let targetFolder: String? = (folder.isEmpty || PathPolicy.isInbox(folder)) ? nil : folder
+            let targetFolder: String? = folder.isEmpty ? "" : PathPolicy.isInbox(folder) ? nil : folder
             app.clearNoteSelection()
             app.activePane = .editor
             router.open(.compose(folder: targetFolder, id: UUID()))

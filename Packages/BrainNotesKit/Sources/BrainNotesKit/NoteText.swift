@@ -651,7 +651,16 @@ public struct FolderNode: Sendable, Identifiable, Equatable {
     /// `children` for `OutlineGroup` and `List(children:)`: nil for a leaf, so no disclosure arrow.
     public var childrenOrNil: [FolderNode]? { children.isEmpty ? nil : children }
 
-    /// `emptyFolders`: folders with nothing in them yet (`FileStore.emptyFolders`), which no note's path can show.
+    /// Home renders a top-level folder as a section when it has at least one visible subfolder. This is a
+    /// presentation rule over the folder tree, never a naming convention: `_assets` is as ordinary as `assets`.
+    /// Inbox and trash are system folders and never become sections.
+    public var isTopLevelSection: Bool {
+        !path.contains("/") && !children.isEmpty && !PathPolicy.isInbox(path) && !PathPolicy.isTrash(path)
+    }
+
+    /// Builds the visible folder tree. Hidden/trash note paths and `_folder.md` placeholders never become rows or
+    /// subfolder evidence. `emptyFolders` are real visible folders with nothing in them yet (`FileStore.emptyFolders`
+    /// plus placeholder-backed folders), which no note's path can show.
     public static func tree(paths: [String], emptyFolders: [String] = []) -> [FolderNode] {
         final class Box {
             var name: String, path: String, own = 0, total = 0
@@ -676,14 +685,15 @@ public struct FolderNode: Sendable, Identifiable, Equatable {
             }
             return node
         }
-        for p in paths {
+        let visiblePaths = paths.filter { PathPolicy.isVisible($0) && !FolderPlaceholder.isPlaceholder($0) }
+        for p in visiblePaths {
             let segs = p.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
             guard segs.count > 1 else { continue }
             walk(segs.dropLast(), counting: true).own += 1
         }
         // An empty folder with the same name as one that has notes, in another spelling, is that folder: a note written
         // to it would go there. Two can exist on an iPhone's disk, when GitHub's arrives after the empty one was made.
-        let known = PathIndex(paths)
+        let known = PathIndex(visiblePaths)
         for folder in emptyFolders where PathPolicy.isVisible(folder + "/x.md") && !known.takenByAny(folder) {
             _ = walk(folder.split(separator: "/", omittingEmptySubsequences: false).map(String.init)[...], counting: false)
         }

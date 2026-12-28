@@ -18,6 +18,7 @@ private enum AttachmentViewerContent {
     case loading
     case missing
     case image(PlatformImage)
+    case svg(Data)
     case pdf(PDFDocument)
     case unsupported
 }
@@ -51,6 +52,9 @@ struct AttachmentViewer: View {
                                            description: Text("The bytes are still kept in your repository."))
                 case let .image(image):
                     imageView(image)
+                case let .svg(data):
+                    AttachmentSVGView(data: data)
+                        .background(Color.platformSurface)
                 case let .pdf(document):
                     AttachmentPDFView(document: document)
                         .background(Color.platformSurface)
@@ -128,6 +132,12 @@ struct AttachmentViewer: View {
                 case .image:
                     if let loaded = AttachmentMediaDecoder.makeImage(data: data) {
                         content = .image(loaded.image)
+                    } else {
+                        content = .unsupported
+                    }
+                case .svg:
+                    if AttachmentMediaDecoder.makeSVG(data: data) != nil {
+                        content = .svg(data)
                     } else {
                         content = .unsupported
                     }

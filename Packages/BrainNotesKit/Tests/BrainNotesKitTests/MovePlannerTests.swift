@@ -46,20 +46,23 @@ import Testing
         #expect(try MovePlanner.free("Ideas/x.md", t.index(), isNote: true) == "Ideas/x.md", "the sentinel is no note's name")
     }
 
-    @Test func sectionFoldersAreMoveDestinationsWithoutBecomingOrdinaryFolders() throws {
+    @Test func underscoreFoldersMoveLikeOrdinaryFolders() throws {
         #expect(try MovePlanner.destination("_work/ideas") == "_work/ideas")
-        #expect(throws: MoveProblem.notAllowed("_work/_private")) { try MovePlanner.destination("_work/_private") }
+        #expect(try MovePlanner.destination("_work/_private") == "_work/_private")
 
         let notes = tree(["todo.md", "_work/ideas/existing.md"])
         let notePlan = try MovePlanner.note("todo.md", into: "_work/ideas", notes)
         #expect(notePlan.items.map(\.to) == ["_work/ideas/todo.md"])
-        #expect(throws: MoveProblem.notAllowed("_work")) { try MovePlanner.note("todo.md", into: "_work", notes) }
+        let rootNotePlan = try MovePlanner.note("todo.md", into: "_work", notes)
+        #expect(rootNotePlan.items.map(\.to) == ["_work/todo.md"])
 
         let folders = tree(["notes/a.md", "_work/ideas/existing.md"])
         let folderPlan = try MovePlanner.folder("notes", into: "_work", folders)
         #expect(folderPlan.items.map(\.to) == ["_work/notes/a.md"])
         #expect(folderPlan.folder == MoveResult.Move(from: "notes", to: "_work/notes"))
-        #expect(throws: MoveProblem.notAllowed("_work")) { try MovePlanner.folder("_work", into: "notes", folders) }
+        let sectionLikeFolderPlan = try MovePlanner.folder("_work", into: "notes", folders)
+        #expect(sectionLikeFolderPlan.items.map(\.to) == ["notes/_work/ideas/existing.md"])
+        #expect(sectionLikeFolderPlan.folder == MoveResult.Move(from: "_work", to: "notes/_work"))
     }
 
     @Test func nfdIsMadeNfcAndTakesTheExistingSpelling() throws {
@@ -143,7 +146,7 @@ import Testing
 
     @Test func aPlaceholderOnlyForAFolderGitHubDoesNotHave() throws {
         let t = tree(["notes/a.md", "assets/photo.bin"])
-        #expect(try MovePlanner.placeholder(for: "Ideas", t) == "Ideas/_folder.md")
+        #expect(try MovePlanner.placeholder(for: "Ideas", t) == "Ideas/.gitkeep")
         #expect(try MovePlanner.placeholder(for: "notes", t) == nil)
         #expect(try MovePlanner.placeholder(for: "ASSETS", t) == nil, "any file keeps a folder, in any case")
         #expect(throws: MoveProblem.notAllowed("private")) { try MovePlanner.placeholder(for: "private", t) }
@@ -157,6 +160,7 @@ import Testing
         #expect(FolderPlaceholder.isPlaceholder(p))
         #expect(!FolderPlaceholder.isPlaceholder("notes/folder.md"))
         let (notes, folders) = FolderPlaceholder.listing(["notes/a.md", p, "רעיונות/_folder.md"])
+        #expect(FolderPlaceholder.isPlaceholder("רעיונות/_folder.md"), "legacy placeholders remain recognized")
         #expect(notes == ["notes/a.md"])
         #expect(folders == ["notes/Ideas", "רעיונות"])
         let tree = FolderNode.tree(paths: notes, emptyFolders: folders)

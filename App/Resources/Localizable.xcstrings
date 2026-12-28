@@ -2109,6 +2109,22 @@
         }
       }
     },
+    "Connect Agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Agent"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חיבור סוכן"
+          }
+        }
+      }
+    },
     "Connect GitHub": {
       "localizations": {
         "en": {
@@ -2185,6 +2201,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "העתקת קישור לפתק"
+          }
+        }
+      }
+    },
+    "Copy Prompt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Prompt"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העתקת הפרומפט"
           }
         }
       }
@@ -4201,18 +4233,18 @@
         }
       }
     },
-    "Images and PDFs are stored in the attachments folder in your notes repository.": {
+    "Images, SVGs, and PDFs are stored in the attachments folder in your notes repository.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Images and PDFs are stored in the attachments folder in your notes repository."
+            "value": "Images, SVGs, and PDFs are stored in the attachments folder in your notes repository."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "תמונות וקובצי PDF נשמרים בתיקיית attachments במאגר הפתקים שלך."
+            "value": "תמונות, קובצי SVG וקובצי PDF נשמרים בתיקיית attachments במאגר הפתקים שלך."
           }
         }
       }
@@ -6055,6 +6087,22 @@
         }
       }
     },
+    "Paste into Claude, ChatGPT, Cursor, Devin, or any agent with GitHub access": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste into Claude, ChatGPT, Cursor, Devin, or any agent with GitHub access"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש להדביק ב-Claude, ChatGPT, Cursor, Devin או בכל סוכן עם גישה ל-GitHub"
+          }
+        }
+      }
+    },
     "Path": {
       "localizations": {
         "en": {
@@ -7195,6 +7243,22 @@
         }
       }
     },
+    "Skip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "דילוג"
+          }
+        }
+      }
+    },
     "Skipped file: looks like a secret": {
       "localizations": {
         "en": {
@@ -7955,18 +8019,18 @@
         }
       }
     },
-    "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.": {
+    "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private."
+            "value": "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "לא ניתן לסנכרן שם זה ל-GitHub. שמות אינם יכולים להתחיל בנקודה או בקו תחתון, להסתיים ב-⁦.md⁩ או להיות private."
+            "value": "לא ניתן לסנכרן שם זה ל-GitHub. שמות אינם יכולים להתחיל בנקודה, להסתיים ב-⁦.md⁩ או להשתמש בתיקיה שמורה."
           }
         }
       }
@@ -7999,22 +8063,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "לא ניתן לפתוח מאגר פתקים זה."
-          }
-        }
-      }
-    },
-    "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved."
-          }
-        },
-        "he": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "אי אפשר להשתמש בשם הזה למקטע. Inbox, Trash, Capture ו-Templates שמורים."
           }
         }
       }
@@ -9395,6 +9443,118 @@
           "stringUnit": {
             "state": "translated",
             "value": "–  רשימה עם מקפים"
+          }
+        }
+      }
+    },
+    "Circular embed not shown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Circular embed not shown"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הטמעה מעגלית לא מוצגת"
+          }
+        }
+      }
+    },
+    "Double-tap to open the embedded note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-tap to open the embedded note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש להקיש פעמיים כדי לפתוח את הפתק המוטמע"
+          }
+        }
+      }
+    },
+    "Embedded note %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded note %@"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתק מוטמע ⁦%@⁩"
+          }
+        }
+      }
+    },
+    "Embedded note not found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded note not found"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק המוטמע לא נמצא"
+          }
+        }
+      }
+    },
+    "Embedded section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קטע מוטמע"
+          }
+        }
+      }
+    },
+    "Loading embedded note…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading embedded note…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "טוען פתק מוטמע…"
+          }
+        }
+      }
+    },
+    "This note is empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note is empty"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק הזה ריק"
           }
         }
       }

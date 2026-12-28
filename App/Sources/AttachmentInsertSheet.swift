@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The small source chooser behind the editor's paperclip: a photo from the library, or an image/PDF through Files.
+/// The small source chooser behind the editor's paperclip: a photo from the library, or an image/SVG/PDF through Files.
 /// The sheet only returns bytes and a display name; importing into the vault and writing the Markdown embed stay in `NoteScreen`.
 struct AttachmentInsertSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -29,7 +29,7 @@ struct AttachmentInsertSheet: View {
                     }
                     .accessibilityIdentifier("attachment.pick-file")
                 } footer: {
-                    Text("Images and PDFs are stored in the attachments folder in your notes repository.")
+                    Text("Images, SVGs, and PDFs are stored in the attachments folder in your notes repository.")
                 }
 
                 if let problem {
@@ -49,7 +49,7 @@ struct AttachmentInsertSheet: View {
                 }
             }
         }
-        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image, .pdf], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image, .svg, .pdf], allowsMultipleSelection: false) { result in
             switch result {
             case let .success(urls):
                 guard let url = urls.first else { return }

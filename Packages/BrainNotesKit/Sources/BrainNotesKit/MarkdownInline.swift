@@ -29,6 +29,14 @@ public enum MarkdownInline {
             case highlight(HighlightColor)
             case wikiLink(target: String)
             case link(url: String)
+            /// An Obsidian inline tag. `name` is normalized without its leading `#`; the content range still includes it.
+            case tag(name: String)
+            /// TeX-style math. Delimiters are hidden by the editor; the source bytes stay untouched.
+            case math(display: Bool)
+            /// `[^id]` in prose.
+            case footnoteReference(id: String)
+            /// `[^id]:` at the start of a paragraph. The close range includes the colon.
+            case footnoteDefinition(id: String)
             /// No marks, so nothing to hide.
             case bareURL
         }
@@ -386,7 +394,17 @@ private struct SpanScanner {
             case 0x60: // `
                 i = codeSpan(at: i)
             case 0x5B: // [
-                i = i + 1 < u.count && u[i + 1] == 0x5B ? wikiLink(at: i) : link(at: i)
+                if i + 1 < u.count, u[i + 1] == 0x5B {
+                    i = wikiLink(at: i)
+                } else if i + 1 < u.count, u[i + 1] == 0x5E {
+                    i = footnote(at: i)
+                } else {
+                    i = link(at: i)
+                }
+            case 0x23: // #
+                i = hashtag(at: i)
+            case 0x24: // $
+                i = math(at: i)
             case 0x21: // !
                 i = image(at: i)
             case 0x68, 0x48: // h H
@@ -433,6 +451,112 @@ private struct SpanScanner {
         var n = 0
         while i + n < u.count, u[i + n] == char { n += 1 }
         return n
+    }
+
+    // MARK: tags, math and footnotes
+
+    /// `#tag` / `#nested/tag`, Obsidian style. Headings never reach this scanner (their `# ` prefix is already the
+    /// block marker); bare URLs are consumed before their fragment; inline code is consumed as one opaque span.
+    private mutating func hashtag(at i: Int) -> Int {
+        // A tag does not start in the middle of a word or inside a second `#`.
+        if i > start {
+            let previous = u[i - 1]
+            if isWordCharacter(previous) || previous == 0x5F || previous == 0x2D || previous == 0x23 { return i + 1 }
+            // Schemeless URL fragments (`example.com/page#frag`) are not tags. Walk back only inside the same
+            // whitespace-delimited token; punctuation such as `(#tag)` still leaves an empty token prefix.
+            var back = i
+            while back > start, !isWhiteSpace(u[back - 1]) { back -= 1 }
+            if back < i {
+                let prefix = u[back..<i]
+                if prefix.contains(0x2E) || prefix.contains(0x2F) || prefix.contains(0x3A) { return i + 1 } // . / :
+            }
+        }
+        var j = i + 1
+        var sawLetter = false
+        var sawDigitOnlyCandidate = false
+        var previousWasSlash = false
+        while j < u.count {
+            let c = u[j]
+            let scalar = Unicode.Scalar(c)
+            let asciiDigit = (0x30...0x39).contains(c)
+            let letter = scalar?.properties.isAlphabetic == true || c >= 0xD800
+            let digit = asciiDigit || scalar?.properties.numericType != nil
+            let separator = c == 0x5F || c == 0x2D // _ -
+            let slash = c == 0x2F // /
+            guard letter || digit || separator || slash else { break }
+            if slash, previousWasSlash || j == i + 1 { break }
+            if letter { sawLetter = true }
+            if digit { sawDigitOnlyCandidate = true }
+            previousWasSlash = slash
+            j += 1
+        }
+        // A trailing slash is the start of another component that never arrived.
+        while j > i + 1, u[j - 1] == 0x2F { j -= 1 }
+        guard j > i + 1, sawLetter else { return i + 1 }
+        _ = sawDigitOnlyCandidate
+        let name = String(decoding: u[(i + 1)..<j], as: UTF16.self)
+        spans.append(.init(kind: .tag(name: MarkdownTags.normalized(name) ?? name.lowercased()),
+                           open: NSRange(location: i, length: 0),
+                           content: NSRange(location: i, length: j - i),
+                           close: NSRange(location: j, length: 0)))
+        return j
+    }
+
+    /// `$x$` or `$$x$$` on one line, using Obsidian's currency guard: the opening dollar is not followed by
+    /// whitespace; the closing dollar is not preceded by whitespace and is not followed by a digit.
+    private mutating func math(at i: Int) -> Int {
+        let dollars = run(of: 0x24, at: i)
+        guard dollars == 1 || dollars == 2 else { return i + dollars }
+        let display = dollars == 2
+        let contentStart = i + dollars
+        guard contentStart < u.count, !isWhiteSpace(u[contentStart]) else { return i + dollars }
+        var j = contentStart
+        while j < u.count {
+            if u[j] == 0x5C { // \
+                j += 2
+                continue
+            }
+            guard u[j] == 0x24 else {
+                j += 1
+                continue
+            }
+            let closeRun = run(of: 0x24, at: j)
+            if closeRun == dollars, j > contentStart, !isWhiteSpace(u[j - 1]) {
+                let after = j + dollars
+                let followedByDigit = after < u.count && (0x30...0x39).contains(u[after])
+                if !followedByDigit {
+                    spans.append(.init(kind: .math(display: display),
+                                       open: NSRange(location: i, length: dollars),
+                                       content: NSRange(location: contentStart, length: j - contentStart),
+                                       close: NSRange(location: j, length: dollars)))
+                    return after
+                }
+            }
+            j += max(1, closeRun)
+        }
+        return i + dollars
+    }
+
+    /// `[^id]` and, at a paragraph's start, `[^id]:`. IDs are deliberately conservative ASCII-ish labels;
+    /// anything else remains ordinary bracket text.
+    private mutating func footnote(at i: Int) -> Int {
+        var j = i + 2
+        while j < u.count {
+            let c = u[j]
+            let scalar = Unicode.Scalar(c)
+            let valid = scalar?.properties.isAlphabetic == true || (0x30...0x39).contains(c) || c == 0x5F || c == 0x2D || c == 0x2E || c >= 0xD800
+            guard valid else { break }
+            j += 1
+        }
+        guard j > i + 2, j < u.count, u[j] == 0x5D else { return i + 1 } // ]
+        let isDefinition = i == start && j + 1 < u.count && u[j + 1] == 0x3A // :
+        let id = String(decoding: u[(i + 2)..<j], as: UTF16.self)
+        let closeLength = isDefinition ? 2 : 1
+        spans.append(.init(kind: isDefinition ? .footnoteDefinition(id: id) : .footnoteReference(id: id),
+                           open: NSRange(location: i, length: 2),
+                           content: NSRange(location: i + 2, length: j - i - 2),
+                           close: NSRange(location: j, length: closeLength)))
+        return j + closeLength
     }
 
     // MARK: links

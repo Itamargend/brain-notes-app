@@ -355,7 +355,7 @@ final class EditorSpikeTests: XCTestCase {
         XCTAssertTrue(screen.contains(".ignoresSafeArea(.keyboard, edges: .bottom)"), "the iPhone note still runs under its bar")
         let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
         XCTAssertFalse(folders.contains("route: .allNotes"), "home has no All Notes row on either platform")
-        XCTAssertFalse(folders.contains("route: .rootNotes"), "home has no loose-root Notes row on either platform")
+        XCTAssertTrue(folders.contains("route: .rootNotes"), "home keeps vault-root notes reachable when they exist")
         XCTAssertTrue(folders.contains("home.foldersSection.toggle"), "the Mac sidebar keeps the ungrouped Folders section collapsible")
         XCTAssertTrue(folders.contains("homeSectionExpansionBinding"), "iPhone home sections collapse")
         XCTAssertTrue(folders.contains("SectionHeaderInteractionBridge"), "iOS 27 section headers use the UIKit interaction bridge")
@@ -409,6 +409,18 @@ final class EditorSpikeTests: XCTestCase {
         XCTAssertTrue(macSection.contains("Label(\"Move Up\", systemImage: \"arrow.up\")"), "section headers expose the shared section reordering")
         XCTAssertTrue(macSection.contains("allowsNoteDrop: false"), "section headers keep the previous no-note-drop behavior")
         XCTAssertTrue(macSection.contains("allowsFolderDrop: true"), "section headers remain drop targets for folders")
+    }
+
+    /// New Section uses ordinary folder storage: no leading underscore is added or stripped, and section
+    /// presentation comes from the visible folder tree instead of a path naming convention.
+    func testNewSectionCreationUsesOrdinaryFolderNames() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
+        XCTAssertFalse(folders.contains("sectionStorageName"), "New Section must not add a leading underscore")
+        XCTAssertFalse(folders.contains("isSectionFolder"), "section presentation no longer comes from underscore paths")
+        XCTAssertTrue(folders.contains("app.createFolder(named: typed, in: parent)"), "New Section stores the typed folder name unchanged")
+        XCTAssertTrue(folders.contains("router.open(.folder(path))"), "the new ordinary folder opens so its first subfolder can be added")
+        XCTAssertTrue(folders.contains("filter(\\.isTopLevelSection)"), "sections come from visible top-level folders with subfolders")
     }
 
     func testTheNumberedListButtonIsNextToTheBulletedOne() throws {

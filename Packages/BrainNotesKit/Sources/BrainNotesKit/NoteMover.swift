@@ -64,7 +64,7 @@ public final class NoteMover: Sendable {
     }
 
     /// A new folder, on this device and on GitHub. The name rules are `NoteStore.createFolder`'s. On GitHub the folder
-    /// holds `_folder.md` (`FolderPlaceholder`) until it has notes. All or nothing: if GitHub can't be reached the
+    /// holds `.gitkeep` (`FolderPlaceholder`) until it has notes. All or nothing: if GitHub can't be reached the
     /// folder is removed here again and the error is thrown. `NoteStore.createFolder` alone makes a folder on this
     /// device only, which reaches GitHub with its first note.
     @discardableResult

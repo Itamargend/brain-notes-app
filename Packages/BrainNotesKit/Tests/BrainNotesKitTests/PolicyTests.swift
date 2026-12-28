@@ -499,12 +499,12 @@ import Testing
         #expect(PathPolicy.isVisible("_inbox/a.md"))
         #expect(PathPolicy.isVisible("_root-file.md"))
         #expect(!PathPolicy.isVisible("_trash/a.md"))
-        #expect(!PathPolicy.isVisible("_templates/a.md"))
-        #expect(!PathPolicy.isVisible("notes/_inbox/a.md"))
+        #expect(PathPolicy.isVisible("_templates/a.md"))
+        #expect(PathPolicy.isVisible("notes/_inbox/a.md"))
         // The inbox in GitHub's spelling, which captures and conflict copies take: shown too.
         #expect(PathPolicy.isVisible("_Inbox/a.md"))
         #expect(PathPolicy.isVisible("_INBOX/a.md"))
-        #expect(!PathPolicy.isVisible("notes/_Inbox/a.md"))
+        #expect(PathPolicy.isVisible("notes/_Inbox/a.md"))
         #expect(PathPolicy.isVisible("_inboxes/a.md"))
         // In the inbox, any spelling, subfolders too; never a root file or a look-alike folder.
         #expect(PathPolicy.isInInbox("_inbox/a.md"))

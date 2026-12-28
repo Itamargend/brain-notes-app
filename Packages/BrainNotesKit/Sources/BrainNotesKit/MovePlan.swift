@@ -35,8 +35,8 @@ public struct MoveResult: Sendable, Equatable {
 /// Why a move was refused. Nothing has changed, here or on GitHub, when one of these is thrown.
 public enum MoveProblem: Error, Equatable, Sendable {
     case notFound(String)
-    /// The path rules refuse this destination (or this source, for `_inbox`): `private`, `_capture`, a hidden
-    /// `_` folder, a dot or empty segment, a folder name ending in `.md`, or a path too long for the disk.
+    /// The path rules refuse this destination (or this source, for `_inbox`): `private`, `_capture`, `_trash`,
+    /// a dot or empty segment, a folder name ending in `.md`, or a path too long for the disk.
     case notAllowed(String)
     /// The note or folder is already in that folder.
     case alreadyThere
@@ -59,19 +59,31 @@ public enum MoveProblem: Error, Equatable, Sendable {
     case remoteChanged
 }
 
-/// The file that keeps an otherwise empty folder on GitHub. Git has no empty folders, and the sync rules take only
-/// `.md` files with no dot segment, so a `.gitkeep` could never leave the device. `_folder.md` passes the rules,
-/// and its `_` marks it as the app's own file, as `_inbox` and `_trash` are.
+/// The file that keeps an otherwise empty folder on GitHub. Git has no empty folders. New folders use the
+/// ordinary `.gitkeep` convention, invisible in Obsidian's note list. Legacy `_folder.md` files remain recognized
+/// so existing vaults stay readable; no new ones are created.
 public enum FolderPlaceholder {
-    public static let fileName = "_folder.md"
+    public static let fileName = ".gitkeep"
+    public static let legacyFileName = "_folder.md"
 
-    /// What the file says, for someone who finds it on GitHub.
-    public static let text = "This file keeps an empty folder on GitHub. Brain Notes made it. It can be deleted once the folder has notes.\n"
+    /// New `.gitkeep` files are empty, as in ordinary Git working copies.
+    public static let text = ""
+    /// What legacy placeholder files say, for someone who finds one on GitHub.
+    public static let legacyText = "This file keeps an empty folder on GitHub. Brain Notes made it. It can be deleted once the folder has notes.\n"
 
     public static func path(in folder: String) -> String { folder + "/" + fileName }
+    public static func legacyPath(in folder: String) -> String { folder + "/" + legacyFileName }
 
     public static func isPlaceholder(_ path: String) -> Bool {
-        sameBytes(MovePaths.lastSegment(path), fileName)
+        fileName(at: path) != nil
+    }
+
+    /// The exact placeholder spelling used at `path`, if it is one.
+    public static func fileName(at path: String) -> String? {
+        let name = MovePaths.lastSegment(path)
+        if sameBytes(name, fileName) { return fileName }
+        if sameBytes(name, legacyFileName) { return legacyFileName }
+        return nil
     }
 
     /// Splits listed paths into notes and the folders a placeholder keeps. For the home screen:
@@ -207,7 +219,6 @@ enum MovePlanner {
         guard entry.isFile else { throw MoveProblem.leftBehind([path]) }
         let unsynced = t.unsynced([path])
         if !unsynced.isEmpty { throw MoveProblem.unsynced(unsynced) }
-        if PathPolicy.isSectionFolder(folder) { throw MoveProblem.notAllowed(folder) }
         let dest = try destination(folder)
         let index = t.index()
         let wanted = index.respell(MovePaths.join(dest, MovePaths.lastSegment(path)))
@@ -222,7 +233,6 @@ enum MovePlanner {
         if PathPolicy.isInbox(folder) { throw MoveProblem.notAllowed(folder) }
         guard PathPolicy.isVisible(folder + "/x.md") else { throw MoveProblem.notAllowed(folder) }
         let dest = try destination(parent)
-        if PathPolicy.isSectionFolder(folder), !dest.isEmpty { throw MoveProblem.notAllowed(folder) }
         if !dest.isEmpty, MovePaths.isSameOrInside(dest, folder) { throw MoveProblem.intoItself }
         if sameBytes(foldKey(MovePaths.parent(folder)), foldKey(dest)) { throw MoveProblem.alreadyThere }
 

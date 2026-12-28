@@ -23,6 +23,10 @@ import Testing
             case let .wikiLink(target): name = "wiki(\(target))"
             case let .link(url): name = "link(\(url))"
             case .bareURL: name = "url"
+            case let .tag(tag): name = "tag(\(tag))"
+            case let .math(display): name = display ? "displaymath" : "math"
+            case let .footnoteReference(id): name = "footnote(\(id))"
+            case let .footnoteDefinition(id): name = "footnotedef(\(id))"
             }
             return "\(name):\(ns.substring(with: span.content))"
         }
@@ -527,7 +531,6 @@ private struct RepeatableGenerator: RandomNumberGenerator {
         let attacks = [
             "../_trash/deleted-secret.md",
             "_trash/deleted-secret.md",
-            "_templates/daily.md",
             ".git/config.md",
             "projects/%2e%2e/_trash/deleted-secret.md",
             "projects/%2f../projects/roadmap.md",
@@ -540,6 +543,7 @@ private struct RepeatableGenerator: RandomNumberGenerator {
             #expect(resolver.resolveMarkdownLink(attack, from: "projects/roadmap.md") == nil, "must reject \(attack)")
         }
         #expect(resolver.resolveMarkdownLink("roadmap.md", from: "projects/roadmap.md") == "projects/roadmap.md")
+        #expect(resolver.resolveMarkdownLink("_templates/daily.md", from: "projects/roadmap.md") == "_templates/daily.md")
     }
 
     @Test func fileNameSanitizerStripsControlC1BidiOverridesAndLineSeparators() {

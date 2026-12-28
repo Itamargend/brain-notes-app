@@ -89,6 +89,18 @@ struct RootView: View {
                 #endif
                 .sheetPrivacyCover()
         }
+        .sheet(item: $app.agentSetupSheet) { setup in
+            AgentSetupView(repoSlug: setup.repoSlug)
+                .tint(Color("AccentColor"))
+                #if os(iOS)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(app.appearance.colorScheme)
+                #else
+                .frame(width: 460)
+                #endif
+                .sheetPrivacyCover()
+        }
         .overlay {
             BlackHoleOverlay()
         }
