@@ -169,10 +169,7 @@ struct InkwellSidebarContainer<Content: View>: View {
             let mode: InkwellSidebarDragMode
             if isOpen, value.translation.width < 0 {
                 mode = .closing
-            } else if !isOpen,
-                      isAtRoot,
-                      value.translation.width > 0,
-                      canOpenSidebar(from: value.startLocation.x) {
+            } else if !isOpen, isAtRoot, value.translation.width > 0 {
                 mode = .opening
             } else {
                 return
@@ -234,11 +231,6 @@ struct InkwellSidebarContainer<Content: View>: View {
         } else {
             closeSidebar()
         }
-    }
-
-    private func canOpenSidebar(from startX: CGFloat) -> Bool {
-        guard router.topLevelDestination == .graph else { return true }
-        return startX <= 24
     }
 
     private func clamped(_ value: CGFloat) -> CGFloat {

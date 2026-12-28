@@ -1,5 +1,4 @@
 import BrainNotesKit
-import Foundation
 import SwiftUI
 
 private struct GraphPillPlacement: Identifiable {
@@ -28,19 +27,13 @@ struct GraphView: View {
     @State private var viewportSize: CGSize = .zero
     @State private var didInteract = false
     @State private var panStart: CGSize?
-    @State private var lastPanEnd: Date?
-    @State private var pinchStartScale: CGFloat?
-    @State private var pinchStartOffset: CGSize?
-    @State private var pinchAnchor: CGPoint?
-    @GestureState private var isPanGestureActive = false
+    @State private var panMoved = false
+    @State private var pinchStart: CGFloat?
 
     fileprivate static let pillHeight: CGFloat = 36
 
     private let minimumScale: CGFloat = 0.15
     private let maximumScale: CGFloat = 3
-    private let panActivationDistance: CGFloat = 6
-    private let maximumMomentumThrow: CGFloat = 240
-    private let postPanTapSuppression: TimeInterval = 0.15
 
     var body: some View {
         GeometryReader { proxy in
@@ -107,6 +100,7 @@ struct GraphView: View {
         ZStack {
             Color.clear
                 .contentShape(Rectangle())
+                .gesture(panAndTapGesture(size: size, pills: pills))
 
             Canvas { [snapshot, selectedPath, scale, offset, colorScheme, pills] context, canvasSize in
                 Self.drawScene(
@@ -133,10 +127,7 @@ struct GraphView: View {
                             dimmed: isDimmed(placement.node.path),
                             scale: pillScale,
                             inSection: isInTopLevelSection(placement.node.folder),
-                            action: {
-                                guard !tapIsSuppressedAfterPan else { return }
-                                tapNode(placement.node)
-                            }
+                            action: { tapNode(placement.node) }
                         )
                         .position(placement.point)
                     }
@@ -157,9 +148,7 @@ struct GraphView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .simultaneousGesture(panGesture)
-        .simultaneousGesture(tapGesture(size: size, pills: pills))
-        .simultaneousGesture(magnifyGesture(size: size))
+        .simultaneousGesture(magnifyGesture)
         .clipped()
         .overlay(alignment: .bottomTrailing) {
             if snapshot?.graph.nodes.isEmpty == false {
@@ -327,7 +316,7 @@ struct GraphView: View {
                 point: screenPoint(for: graphPoint, size: size),
                 width: pillWidth(for: node)
             )
-            if !isRequired, !pillIsPromotable(placement, in: size, requireFullVisibility: !didInteract) { continue }
+            if !isRequired, !pillIsFullyVisible(placement, in: size) { continue }
             if overlapsExistingPill(placement, in: placements) { continue }
             placements.append(placement)
             if !isRequired { optionalCount += 1 }
@@ -337,16 +326,6 @@ struct GraphView: View {
 
     private func pillWidth(for node: NoteGraphNode) -> CGFloat {
         min(176, max(88, 47 + CGFloat(node.title.count) * 7.1))
-    }
-
-    private func pillIsPromotable(_ placement: GraphPillPlacement, in size: CGSize, requireFullVisibility: Bool) -> Bool {
-        if requireFullVisibility {
-            return pillIsFullyVisible(placement, in: size)
-        }
-        return placement.point.x >= -160
-            && placement.point.x <= size.width + 160
-            && placement.point.y >= -120
-            && placement.point.y <= size.height + 120
     }
 
     private func pillIsFullyVisible(_ placement: GraphPillPlacement, in size: CGSize) -> Bool {
@@ -446,118 +425,52 @@ struct GraphView: View {
         return connected.count >= 2 ? connected : Array(snapshot.layout.positions.values)
     }
 
-    private var panGesture: some Gesture {
-        DragGesture(minimumDistance: panActivationDistance)
-            .updating($isPanGestureActive) { _, isActive, _ in
-                isActive = true
-            }
+    private func panAndTapGesture(size: CGSize, pills: [GraphPillPlacement]) -> some Gesture {
+        DragGesture(minimumDistance: 0)
             .onChanged { value in
-                guard pinchStartScale == nil else { return }
                 if panStart == nil {
                     panStart = offset
+                    panMoved = false
                 }
-                guard let start = panStart else { return }
-                didInteract = true
-                offset = CGSize(
-                    width: start.width + value.translation.width,
-                    height: start.height + value.translation.height
-                )
+                if abs(value.translation.width) > 4 || abs(value.translation.height) > 4 {
+                    panMoved = true
+                }
+                if panMoved, let start = panStart {
+                    didInteract = true
+                    offset = CGSize(
+                        width: start.width + value.translation.width,
+                        height: start.height + value.translation.height
+                    )
+                }
             }
             .onEnded { value in
-                finishPan(value)
+                let moved = panMoved
+                panStart = nil
+                panMoved = false
+                if !moved {
+                    handleTap(at: value.location, size: size, pills: pills)
+                }
             }
     }
 
-    private func tapGesture(size: CGSize, pills: [GraphPillPlacement]) -> some Gesture {
-        SpatialTapGesture()
-            .onEnded { value in
-                handleTap(at: value.location, size: size, pills: pills)
-            }
-    }
-
-    private func magnifyGesture(size: CGSize) -> some Gesture {
+    private var magnifyGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                if pinchStartScale == nil {
-                    pinchStartScale = scale
-                    pinchStartOffset = offset
-                    pinchAnchor = CGPoint(
-                        x: value.startAnchor.x * size.width,
-                        y: value.startAnchor.y * size.height
-                    )
-                    panStart = nil
-                }
-                guard let startScale = pinchStartScale,
-                      let startOffset = pinchStartOffset,
-                      let anchor = pinchAnchor,
-                      startScale > 0 else { return }
-
-                let nextScale = min(max(startScale * value.magnification, minimumScale), maximumScale)
-                let anchorGraphX = (anchor.x - size.width / 2 - startOffset.width) / startScale
-                let anchorGraphY = (anchor.y - size.height / 2 - startOffset.height) / startScale
-                scale = nextScale
-                offset = CGSize(
-                    width: anchor.x - size.width / 2 - anchorGraphX * nextScale,
-                    height: anchor.y - size.height / 2 - anchorGraphY * nextScale
-                )
+                if pinchStart == nil { pinchStart = scale }
+                let base = pinchStart ?? scale
+                scale = min(max(base * value.magnification, minimumScale), maximumScale)
                 didInteract = true
             }
             .onEnded { _ in
-                pinchStartScale = nil
-                pinchStartOffset = nil
-                pinchAnchor = nil
+                pinchStart = nil
             }
     }
 
-    private func finishPan(_ value: DragGesture.Value) {
-        guard let start = panStart else { return }
-        panStart = nil
-        lastPanEnd = Date()
-
-        let endOffset = CGSize(
-            width: start.width + value.translation.width,
-            height: start.height + value.translation.height
-        )
-        offset = endOffset
-
-        let throwWidth = clampedThrow(value.predictedEndTranslation.width - value.translation.width)
-        let throwHeight = clampedThrow(value.predictedEndTranslation.height - value.translation.height)
-        guard abs(throwWidth) > 0.5 || abs(throwHeight) > 0.5 else { return }
-
-        withAnimation(.easeOut(duration: 0.42)) {
-            offset = CGSize(
-                width: endOffset.width + throwWidth,
-                height: endOffset.height + throwHeight
-            )
-        }
-    }
-
-    private func clampedThrow(_ value: CGFloat) -> CGFloat {
-        min(max(value, -maximumMomentumThrow), maximumMomentumThrow)
-    }
-
-    private var tapIsSuppressedAfterPan: Bool {
-        if isPanGestureActive { return true }
-        guard let lastPanEnd else { return false }
-        return Date().timeIntervalSince(lastPanEnd) < postPanTapSuppression
-    }
-
     private func handleTap(at location: CGPoint, size: CGSize, pills: [GraphPillPlacement]) {
-        guard !tapIsSuppressedAfterPan else { return }
-        guard hitPill(at: location, pills: pills) == nil else { return }
         if let node = hitNode(at: location, size: size, pills: pills) {
             tapNode(node)
         } else {
             selectedPath = nil
-        }
-    }
-
-    private func hitPill(at location: CGPoint, pills: [GraphPillPlacement]) -> GraphPillPlacement? {
-        pills.first { placement in
-            let halfWidth = placement.width * pillScale / 2
-            let halfHeight = Self.pillHeight * pillScale / 2
-            return abs(location.x - placement.point.x) <= halfWidth
-                && abs(location.y - placement.point.y) <= halfHeight
         }
     }
 
