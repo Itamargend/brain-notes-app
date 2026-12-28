@@ -35,8 +35,8 @@ public struct MoveResult: Sendable, Equatable {
 /// Why a move was refused. Nothing has changed, here or on GitHub, when one of these is thrown.
 public enum MoveProblem: Error, Equatable, Sendable {
     case notFound(String)
-    /// The path rules refuse this destination (or this source, for `_inbox`): `private`, `_capture`, a hidden
-    /// `_` folder, a dot or empty segment, a folder name ending in `.md`, or a path too long for the disk.
+    /// The path rules refuse this destination (or this source, for `_inbox`): `private`, `_capture`, `_trash`,
+    /// a dot or empty segment, a folder name ending in `.md`, or a path too long for the disk.
     case notAllowed(String)
     /// The note or folder is already in that folder.
     case alreadyThere
@@ -219,7 +219,6 @@ enum MovePlanner {
         guard entry.isFile else { throw MoveProblem.leftBehind([path]) }
         let unsynced = t.unsynced([path])
         if !unsynced.isEmpty { throw MoveProblem.unsynced(unsynced) }
-        if PathPolicy.isSectionFolder(folder) { throw MoveProblem.notAllowed(folder) }
         let dest = try destination(folder)
         let index = t.index()
         let wanted = index.respell(MovePaths.join(dest, MovePaths.lastSegment(path)))
@@ -234,7 +233,6 @@ enum MovePlanner {
         if PathPolicy.isInbox(folder) { throw MoveProblem.notAllowed(folder) }
         guard PathPolicy.isVisible(folder + "/x.md") else { throw MoveProblem.notAllowed(folder) }
         let dest = try destination(parent)
-        if PathPolicy.isSectionFolder(folder), !dest.isEmpty { throw MoveProblem.notAllowed(folder) }
         if !dest.isEmpty, MovePaths.isSameOrInside(dest, folder) { throw MoveProblem.intoItself }
         if sameBytes(foldKey(MovePaths.parent(folder)), foldKey(dest)) { throw MoveProblem.alreadyThere }
 

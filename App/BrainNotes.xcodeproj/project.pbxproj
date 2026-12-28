@@ -34,6 +34,7 @@
 		3C6008620CABCCB68807AB36 /* V16FeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9680E23A26A2F0B302FC2399 /* V16FeaturesTests.swift */; };
 		41A9D09A7BDDA7FE1CABD6B9 /* BrainNotesKit in Frameworks */ = {isa = PBXBuildFile; productRef = FD67A597AF23307CDDECBFC6 /* BrainNotesKit */; };
 		44C17E675A5BC628567981B7 /* BlackHole.metal in Sources */ = {isa = PBXBuildFile; fileRef = 362F33D5D219E09810C16193 /* BlackHole.metal */; };
+		CFCBB71687A2E91D974AA5C6 /* AgentSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9C012D394CDB1C90F76169 /* AgentSetupView.swift */; };
 		45B945D88DC67BEBB4BF9481 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10396508C7A0D1673E4C6469 /* AppModel.swift */; };
 		4D7F9757188DA3A071048E58 /* UndoRedoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C8EEAB354BA86318E3D4D40 /* UndoRedoTests.swift */; };
 		4DA5E9FC305C11AEFB5C565A /* BrainOrbit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA752C2C1F8ADFF1369622F /* BrainOrbit.swift */; };
@@ -100,6 +101,7 @@
 		B36BF9F072B64E983355C211 /* AttachmentOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentOverlay.swift; sourceTree = "<group>"; };
 		5B821CCBDD59A83E93048574 /* AttachmentViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentViewer.swift; sourceTree = "<group>"; };
 		0860FBB48ED53F3C8A11B87C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1E9C012D394CDB1C90F76169 /* AgentSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSetupView.swift; sourceTree = "<group>"; };
 		10396508C7A0D1673E4C6469 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		129B923A66EB76426DFCFE6E /* BrainNotesKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrainNotesKit; path = ../Packages/BrainNotesKit; sourceTree = SOURCE_ROOT; };
 		1DFCC9A51E07FC23E4796D75 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -273,6 +275,7 @@
 		DE45FC06DDD54B22D8BA63DA /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				1E9C012D394CDB1C90F76169 /* AgentSetupView.swift */,
 				10396508C7A0D1673E4C6469 /* AppModel.swift */,
 				48C9C7AC40CC9E51546D8235 /* AttachmentBlockView.swift */,
 				63E06884E37249E3B62E5D59 /* AttachmentInsertSheet.swift */,
@@ -518,6 +521,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CFCBB71687A2E91D974AA5C6 /* AgentSetupView.swift in Sources */,
 				45B945D88DC67BEBB4BF9481 /* AppModel.swift in Sources */,
 				1230AD8BCB5E2040FCEA1E56 /* AttachmentBlockView.swift in Sources */,
 				772CD2F70113FEB55688B20A /* AttachmentInsertSheet.swift in Sources */,

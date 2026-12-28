@@ -46,9 +46,9 @@ import Testing
         #expect(try store.read("Cafe\u{301}/note.md") == "# Espresso\n")
     }
 
-    // MARK: DI-2 — Deleting a folder never silently deletes hidden `_`-subfolder notes
+    // MARK: DI-2 — Deleting a folder never silently deletes nested `_`-subfolder notes
 
-    @Test func removingFolderWithHiddenUnderscoreSubfolderPreservesHiddenNotes() async throws {
+    @Test func removingFolderWithNestedUnderscoreSubfolderPreservesNotes() async throws {
         let h = try await makeHarness([
             ("projects/_templates/daily.md", "# Daily Template\n"),
             ("projects/_archive/old.md", "# Archived Plan\n"),
@@ -56,7 +56,7 @@ import Testing
         ])
 
         let removed = try h.store.removeEmptyOrPlaceholderFolder("projects")
-        #expect(removed.isEmpty, "must refuse when hidden _-subfolder notes exist")
+        #expect(removed.isEmpty, "must refuse when nested _-subfolder notes exist")
         #expect(try h.store.read("projects/_templates/daily.md") == "# Daily Template\n")
         #expect(try h.store.read("projects/_archive/old.md") == "# Archived Plan\n")
         #expect(h.store.journal.outbox().filter { $0.kind == .delete }.isEmpty)

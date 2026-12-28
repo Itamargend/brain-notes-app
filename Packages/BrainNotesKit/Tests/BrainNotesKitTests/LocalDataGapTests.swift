@@ -434,36 +434,76 @@ import Testing
     }
 
     @Test func whichFoldersCanHoldNotes() {
-        for ok in ["notes", "_inbox", "_inbox/sub", "_work", "_work/sub", "עברית", "a/b/c"] {
+        for ok in ["notes", "_inbox", "_inbox/sub", "_work", "_work/sub", "_templates", "_templates/daily",
+                   "notes/_inbox", "notes/_trash", "work/_templates", "עברית", "a/b/c"] {
             #expect(PathPolicy.canHoldNotes(folder: ok), "\(ok)")
         }
-        for bad in ["_trash", "_templates", "private", "Private", "notes/private", ".hidden", "ideas.md", "a/IDEAS.MD",
-                    "notes/_inbox", String(repeating: "a", count: 300)] {
+        for bad in ["_trash", "_trash/sub", "_capture", "notes/_capture", "private", "Private", "notes/private",
+                    ".hidden", "ideas.md", "a/IDEAS.MD", String(repeating: "a", count: 300)] {
             #expect(!PathPolicy.canHoldNotes(folder: bad), "\(bad)")
         }
     }
 
-    @Test func topLevelUnderscoreFoldersAreSections() {
-        #expect(PathPolicy.isSectionFolder("_work"))
-        #expect(!PathPolicy.isSectionFolder("work"))
-        #expect(!PathPolicy.isSectionFolder("_inbox"))
-        #expect(!PathPolicy.isSectionFolder("_trash"))
-        #expect(!PathPolicy.isSectionFolder("_templates"))
-        #expect(!PathPolicy.isSectionFolder("_work/sub"))
+    @Test func topLevelFoldersWithVisibleSubfoldersAreSections() {
+        let nodes = FolderNode.tree(paths: [
+            "work/projects/active.md",
+            "work/root.md",
+            "flat/note.md",
+            "_templates/daily.md",
+            "_assets/image-note.md",
+            "_archive/2024/plan.md",
+            "_inbox/later/a.md",
+        ])
+        let byPath = Dictionary(uniqueKeysWithValues: nodes.map { ($0.path, $0) })
 
-        #expect(PathPolicy.isVisible("_work/sub/note.md"))
-        #expect(!PathPolicy.isVisible("_work/_private/note.md"))
-        #expect(!PathPolicy.isVisible("work/_private/note.md"))
+        #expect(byPath["work"]?.isTopLevelSection == true)
+        #expect(byPath["work"]?.ownCount == 1, "direct notes stay in the section root")
+        #expect(byPath["flat"]?.isTopLevelSection == false)
+        #expect(byPath["_templates"]?.isTopLevelSection == false)
+        #expect(byPath["_assets"]?.isTopLevelSection == false)
+        #expect(byPath["_archive"]?.isTopLevelSection == true)
+        #expect(byPath["_inbox"]?.isTopLevelSection == false, "the inbox keeps its system row even with subfolders")
 
-        #expect(PathPolicy.displayName(forFolder: "_work") == "work")
+        #expect(PathPolicy.displayName(forFolder: "_work") == "_work")
         #expect(PathPolicy.displayName(forFolder: "work") == "work")
-        #expect(PathPolicy.displayName(forFolder: "_work/sub") == "sub")
-        #expect(PathPolicy.sectionStorageName(fromTyped: "Work") == "_Work")
-        #expect(PathPolicy.sectionStorageName(fromTyped: "__Work") == "_Work")
-        #expect(PathPolicy.sectionStorageName(fromTyped: "inbox") == nil)
-        #expect(PathPolicy.sectionStorageName(fromTyped: "trash") == nil)
-        #expect(PathPolicy.sectionStorageName(fromTyped: "templates") == nil)
-        #expect(PathPolicy.sectionStorageName(fromTyped: "capture") == nil)
+        #expect(PathPolicy.displayName(forFolder: "_work/_raw") == "_raw")
+        #expect(PathPolicy.folderName(fromTyped: "_templates") == "_templates")
+    }
+
+    @Test func hiddenAndPlaceholderFilesDoNotCreatePhantomSubfolders() {
+        let hidden = FolderNode.tree(
+            paths: ["top/note.md", "top/.hidden/ghost.md", "top/private/ghost.md", "top/_capture/ghost.md"],
+            emptyFolders: ["top/.hidden", "top/private", "top/_capture"]
+        )
+        let hiddenTop = hidden.first { $0.path == "top" }
+        #expect(hiddenTop?.children.isEmpty == true)
+        #expect(hiddenTop?.isTopLevelSection == false)
+
+        let placeholderOnly = FolderNode.tree(paths: ["top/note.md", "top/sub/_folder.md"])
+        let placeholderTop = placeholderOnly.first { $0.path == "top" }
+        #expect(placeholderTop?.children.isEmpty == true, "a placeholder file is not itself a subfolder")
+        #expect(placeholderTop?.ownCount == 1, "and never counts as a note")
+        #expect(placeholderTop?.isTopLevelSection == false)
+
+        let realEmptySubfolder = FolderNode.tree(paths: ["top/note.md"], emptyFolders: ["top/sub"])
+        #expect(realEmptySubfolder.first { $0.path == "top" }?.isTopLevelSection == true)
+    }
+
+    @Test func underscoreFoldersAreOrdinaryVisibleFolders() {
+        #expect(PathPolicy.isVisible("_work/sub/note.md"))
+        #expect(PathPolicy.isVisible("_work/_private/note.md"))
+        #expect(PathPolicy.isVisible("work/_private/note.md"))
+        #expect(PathPolicy.isVisible("_templates/a.md"))
+        #expect(PathPolicy.isVisible("notes/_inbox/a.md"))
+        #expect(PathPolicy.isVisible("notes/_trash/a.md"))
+
+        #expect(!PathPolicy.isVisible("_trash/a.md"))
+        #expect(!PathPolicy.isVisible("_trash/sub/a.md"))
+        #expect(!PathPolicy.isVisible("private/a.md"))
+        #expect(!PathPolicy.isVisible("notes/private/a.md"))
+        #expect(!PathPolicy.isVisible("_capture/a.md"))
+        #expect(!PathPolicy.isVisible("notes/_capture/a.md"))
+        #expect(!PathPolicy.isVisible(".obsidian/a.md"))
     }
 }
 

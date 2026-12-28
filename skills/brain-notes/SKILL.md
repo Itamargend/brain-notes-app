@@ -44,7 +44,7 @@ Keep files pure UTF-8 Markdown — avoid proprietary callouts, raw HTML layout d
 
 Brain Notes intentionally hides system and non-note paths from the UI and deep links:
 - `.git/`, any dotfile or dotfolder (`.obsidian/`, `.DS_Store`, etc.)
-- `private/`, `_capture/`, `_trash/`, `_templates/`
+- `private/`, `_capture/`, `_trash/`
 - `*/_folder.md` (empty-folder sync placeholders — never edit or delete these unless removing the folder)
 
 Use `_inbox/` for quick unsorted captures that the user will review later.

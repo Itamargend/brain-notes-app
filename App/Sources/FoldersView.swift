@@ -127,52 +127,26 @@ private struct FolderDialogHost: ViewModifier {
             }
     }
 
-    private func validatedSectionStorageName(_ typed: String) -> String? {
-        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            center.presentProblem(String(localized: "A section needs a name."))
-            return nil
-        }
-        guard let stored = PathPolicy.sectionStorageName(fromTyped: typed) else {
-            center.presentProblem(String(localized: "That section name can't be used. Inbox, Trash, Capture, and Templates are reserved."))
-            return nil
-        }
-        return stored
-    }
-
-    private func create(parent: String, section: Bool) {
+    private func create(parent: String, section _: Bool) {
         let typed = center.input
         center.input = ""
-        let storageName: String
-        if section {
-            guard let validated = validatedSectionStorageName(typed) else { return }
-            storageName = validated
-        } else {
-            storageName = typed
-        }
         Task { @MainActor in
-            switch await app.createFolder(named: storageName, in: parent) {
+            switch await app.createFolder(named: typed, in: parent) {
             case .success(let path):
-                if !section {
-                    router.open(.folder(path))
-                }
+                // For New Section this is the ordinary folder that becomes a section once its first subfolder
+                // exists; opening it makes that next step discoverable.
+                router.open(.folder(path))
             case .failure(let problem):
                 center.presentProblem(createProblemText(problem))
             }
         }
     }
 
-    private func rename(path: String, section: Bool) {
+    private func rename(path: String, section _: Bool) {
         let typed = center.input
         center.input = ""
-        let storageName: String
-        if section {
-            guard let validated = validatedSectionStorageName(typed) else { return }
-            storageName = validated
-        } else {
-            storageName = typed
-        }
         Task { @MainActor in
-            switch await app.renameFolder(path: path, to: storageName) {
+            switch await app.renameFolder(path: path, to: typed) {
             case .success:
                 break
             case .failure(let problem):
@@ -188,7 +162,7 @@ private struct FolderDialogHost: ViewModifier {
         case .alreadyExists:
             return String(localized: "There is already a folder with that name here.")
         case .notAllowed, .containsOtherFiles:
-            return String(localized: "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.")
+            return String(localized: "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder.")
         }
     }
 
@@ -199,7 +173,7 @@ private struct FolderDialogHost: ViewModifier {
         case .alreadyExists:
             return String(localized: "There is already a folder with that name here.")
         case .notAllowed:
-            return String(localized: "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.")
+            return String(localized: "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder.")
         case .containsOtherFiles:
             return String(localized: "This folder contains files Brain Notes doesn't sync (like images, PDFs, or notes over 1 MB). Rename or move it on GitHub so those files stay together.")
         }
@@ -213,7 +187,7 @@ extension View {
 }
 
 private func homeSectionsInOrder(_ folders: [FolderNode], preferences: ListPreferences) -> [FolderNode] {
-    let sections = folders.filter { PathPolicy.isSectionFolder($0.path) }
+    let sections = folders.filter(\.isTopLevelSection)
     let originalPositions = Dictionary(uniqueKeysWithValues: sections.enumerated().map { ($0.element.path, $0.offset) })
     let savedPositions = Dictionary(uniqueKeysWithValues: preferences.homeSectionOrder.enumerated().map { ($0.element, $0.offset) })
     return sections.sorted { lhs, rhs in
@@ -706,7 +680,7 @@ struct FoldersView: View {
     }
 
     private var topLevelFolders: [FolderNode] {
-        homeFoldersInOrder(app.folders.filter { !PathPolicy.isSectionFolder($0.path) }, preferences: app.listPreferences)
+        homeFoldersInOrder(app.folders.filter { !$0.isTopLevelSection }, preferences: app.listPreferences)
     }
 
     private func homeSectionHeaderRow(_ node: FolderNode) -> some View {
@@ -839,7 +813,7 @@ extension View {
 }
 
 /// A route to notes stored directly in a section root. Sections normally hold folders, but a repository can
-/// already contain `_Section/note.md`; those notes stay visible in search and must remain reachable from Home.
+/// already contain `Section/note.md`; those notes stay visible in search and must remain reachable from Home.
 private struct SectionRootNotesRow: View {
     let node: FolderNode
     var depth: Int = 0
@@ -1549,7 +1523,7 @@ struct FolderRow: View {
     }
 
     private var isTopLevelSection: Bool {
-        depth == 0 && PathPolicy.isSectionFolder(node.path)
+        depth == 0 && node.isTopLevelSection
     }
 
     var body: some View {
@@ -1910,7 +1884,7 @@ private struct NewFolderPrompt: ViewModifier {
             case .failure(.alreadyExists):
                 problem = String(localized: "There is already a folder with that name here.")
             case .failure(.notAllowed), .failure(.containsOtherFiles):
-                problem = String(localized: "That name can't sync to GitHub. Names can't start with a dot or an underscore, end in .md, or be private.")
+                problem = String(localized: "That name can't sync to GitHub. Names can't start with a dot, end in .md, or use a reserved folder.")
             }
         }
     }

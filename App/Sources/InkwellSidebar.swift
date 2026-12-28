@@ -33,11 +33,19 @@ enum InkwellSidebarTab: Hashable, CaseIterable, Identifiable {
     }
 }
 
+private enum InkwellSidebarDragMode: Equatable {
+    case opening
+    case closing
+}
+
 struct InkwellSidebarContainer<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var openProgress: CGFloat = 0
     @State private var isOpen = false
     @State private var selectedTab: InkwellSidebarTab = .notes
+    @State private var sidebarDragMode: InkwellSidebarDragMode?
+    @State private var sidebarDragStartProgress: CGFloat = 0
+    @GestureState private var isSidebarDragActive = false
 
     let isAtRoot: Bool
     let content: Content
@@ -54,12 +62,8 @@ struct InkwellSidebarContainer<Content: View>: View {
             GeometryReader { proxy in
                 let width = proxy.size.width
                 let height = proxy.size.height
-                let topInset = proxy.safeAreaInsets.top
-                let bottomInset = proxy.safeAreaInsets.bottom
-                let contentHeight = max(height - topInset - bottomInset, 0)
                 let sidebarWidth = width * 0.84
                 let progress = clamped(openProgress)
-                let cornerRadius = 55 * progress
 
                 ZStack(alignment: .leading) {
                     InkwellSidebarView(
@@ -67,17 +71,12 @@ struct InkwellSidebarContainer<Content: View>: View {
                         selectedTab: selectedTab,
                         onSelect: selectTab
                     )
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
+                    .frame(width: sidebarWidth, height: height)
                     .allowsHitTesting(progress > 0)
-                    .gesture(closeDragGesture(width: sidebarWidth))
 
                     ZStack {
                         content
-                            .frame(width: width, height: contentHeight)
-                            .padding(.top, topInset)
-                            .padding(.bottom, bottomInset)
-                            .frame(width: width, height: height, alignment: .top)
+                            .frame(width: width, height: height)
                             .allowsHitTesting(progress == 0)
 
                         if progress > 0 {
@@ -91,16 +90,16 @@ struct InkwellSidebarContainer<Content: View>: View {
                                 }
                             }
                             .contentShape(Rectangle())
-                            .gesture(closeDragGesture(width: sidebarWidth))
                             .onTapGesture(perform: closeSidebar)
                         }
                     }
                     .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .overlay {
+                    .background(BrainChrome.groupedCanvas.opacity(progress))
+                    .clipped()
+                    .overlay(alignment: .leading) {
                         if colorScheme == .dark {
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12 * progress), lineWidth: 0.75)
+                            Color.white.opacity(0.12 * progress)
+                                .frame(width: 0.75)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -109,17 +108,20 @@ struct InkwellSidebarContainer<Content: View>: View {
                 }
                 .frame(width: width, height: height)
                 .clipped()
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: !isOpen && isAtRoot ? 12 : 10_000)
-                        .onChanged { updateOpenDrag($0, width: sidebarWidth) }
-                        .onEnded { finishOpenDrag($0, width: sidebarWidth) }
-                )
+                .simultaneousGesture(sidebarDragGesture(width: sidebarWidth))
             }
             .ignoresSafeArea(.container, edges: [.top, .bottom])
             .environment(\.inkwellOpenSidebar, openSidebar)
             .onChange(of: isAtRoot) { _, atRoot in
                 if !atRoot {
+                    sidebarDragMode = nil
+                    sidebarDragStartProgress = 0
                     closeSidebar()
+                }
+            }
+            .onChange(of: isSidebarDragActive) { _, isActive in
+                if !isActive {
+                    finishInterruptedSidebarDrag()
                 }
             }
         }
@@ -130,37 +132,67 @@ struct InkwellSidebarContainer<Content: View>: View {
         closeSidebar()
     }
 
-    private func updateOpenDrag(_ value: DragGesture.Value, width: CGFloat) {
-        guard value.startLocation.x <= 28, isHorizontal(value), value.translation.width > 0 else { return }
-        let next = clamped(value.translation.width / width)
-        if openProgress == 0, next > 0 {
+    private func sidebarDragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: isOpen || isAtRoot ? 12 : 10_000, coordinateSpace: .global)
+            .updating($isSidebarDragActive) { _, isActive, _ in
+                isActive = true
+            }
+            .onChanged { updateSidebarDrag($0, width: width) }
+            .onEnded { finishSidebarDrag($0, width: width) }
+    }
+
+    private func updateSidebarDrag(_ value: DragGesture.Value, width: CGFloat) {
+        guard width > 0 else { return }
+
+        if sidebarDragMode == nil {
+            guard isHorizontal(value) else { return }
+
+            let mode: InkwellSidebarDragMode
+            if isOpen, value.translation.width < 0 {
+                mode = .closing
+            } else if !isOpen, isAtRoot, value.translation.width > 0 {
+                mode = .opening
+            } else {
+                return
+            }
+
+            sidebarDragMode = mode
+            sidebarDragStartProgress = clamped(openProgress)
             dismissKeyboard()
         }
-        openProgress = next
+
+        openProgress = clamped(sidebarDragStartProgress + value.translation.width / width)
     }
 
-    private func finishOpenDrag(_ value: DragGesture.Value, width: CGFloat) {
-        guard openProgress > 0 else { return }
-        let predicted = clamped(value.predictedEndTranslation.width / width)
-        settle(open: predicted > 0.42)
+    private func finishSidebarDrag(_ value: DragGesture.Value, width: CGFloat) {
+        guard width > 0, let mode = sidebarDragMode else { return }
+
+        openProgress = clamped(sidebarDragStartProgress + value.translation.width / width)
+        sidebarDragMode = nil
+        sidebarDragStartProgress = 0
+
+        switch mode {
+        case .opening:
+            let draggedOpen = value.translation.width > width * 0.25
+            let flickedOpen = value.predictedEndTranslation.width > width * 0.35
+            settle(open: draggedOpen || flickedOpen)
+        case .closing:
+            let draggedClosed = value.translation.width < -width * 0.25
+            let flickedClosed = value.predictedEndTranslation.width < -width * 0.35
+            settle(open: !(draggedClosed || flickedClosed))
+        }
     }
 
-    private func closeDragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                guard isOpen, isHorizontal(value), value.translation.width < 0 else { return }
-                openProgress = clamped(1 + (value.translation.width / width))
-            }
-            .onEnded { value in
-                guard isOpen else { return }
-                let predicted = clamped(1 + (value.predictedEndTranslation.width / width))
-                settle(open: predicted > 0.5)
-            }
+    private func finishInterruptedSidebarDrag() {
+        guard sidebarDragMode != nil else { return }
+        sidebarDragMode = nil
+        sidebarDragStartProgress = 0
+        settle(open: isOpen)
     }
 
     private func openSidebar() {
         dismissKeyboard()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
             isOpen = true
             openProgress = 1
         }
@@ -168,7 +200,7 @@ struct InkwellSidebarContainer<Content: View>: View {
 
     private func closeSidebar() {
         guard isOpen || openProgress != 0 else { return }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
             isOpen = false
             openProgress = 0
         }

@@ -1025,8 +1025,8 @@ struct NoteLinkRow: View {
             }
         }
         let singleCurrentFolder: String? = batch ? nil : SearchIndex.folder(of: note.path)
-        let sectionNodes = app.folders.filter { PathPolicy.isSectionFolder($0.path) }
-        let normalFolderNodes = app.folders.filter { !PathPolicy.isSectionFolder($0.path) }
+        let sectionNodes = app.folders.filter(\.isTopLevelSection)
+        let normalFolderNodes = app.folders.filter { !$0.isTopLevelSection }
 
         Button {
             Task { await app.setPinned(anyUnpinned, paths: targets) }
