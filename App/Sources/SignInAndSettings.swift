@@ -1005,6 +1005,14 @@ struct SettingsView: View {
                     }
                     .disabled(app.isSwitchingRepositories || app.isSelectingRepository)
                     .accessibilityIdentifier("settings.changeRepo")
+                    if let session = app.session, !session.isDemo {
+                        Button {
+                            app.agentSetupSheet = AgentSetupSheet(repoSlug: session.repo.slug)
+                        } label: {
+                            Label("Connect Agent", systemImage: "sparkles")
+                        }
+                        .accessibilityIdentifier("settings.connectAgent")
+                    }
                 } header: {
                     Text("Notes")
                 } footer: {

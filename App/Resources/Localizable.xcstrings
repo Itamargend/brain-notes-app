@@ -2109,6 +2109,22 @@
         }
       }
     },
+    "Connect Agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Agent"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "חיבור סוכן"
+          }
+        }
+      }
+    },
     "Connect GitHub": {
       "localizations": {
         "en": {
@@ -2185,6 +2201,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "העתקת קישור לפתק"
+          }
+        }
+      }
+    },
+    "Copy Prompt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Prompt"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "העתקת הפרומפט"
           }
         }
       }
@@ -6007,6 +6039,22 @@
         }
       }
     },
+    "Paste into Claude, ChatGPT, Cursor, Devin, or any agent with GitHub access": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste into Claude, ChatGPT, Cursor, Devin, or any agent with GitHub access"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש להדביק ב-Claude, ChatGPT, Cursor, Devin או בכל סוכן עם גישה ל-GitHub"
+          }
+        }
+      }
+    },
     "Path": {
       "localizations": {
         "en": {
@@ -7143,6 +7191,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "מחובר כ-⁦@%@⁩, שאינו תואם לחשבון של הפתקים האלה. יש לבחור ״התנתקות ומחיקה מהמכשיר״ כדי להחליף חשבון."
+          }
+        }
+      }
+    },
+    "Skip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "דילוג"
           }
         }
       }
