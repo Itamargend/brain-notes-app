@@ -1013,13 +1013,13 @@ final class ScreenWalkTests: XCTestCase {
         await picture("phone-new-folder-in-list", saveAs: "phone-new-folder-in-list", in: Self.editorShots)
         XCTAssertEqual(
             session.store.journal.outbox().filter { $0.path.hasPrefix(path) }.map(\.path),
-            ["projects/Ideas/_folder.md"],
+            ["projects/Ideas/.gitkeep"],
             "subfolder queues its repo placeholder immediately"
         )
         let notesBefore = await session.store.index.notes(inFolder: path)
-        XCTAssertTrue(notesBefore.isEmpty, "_folder.md is hidden from note lists")
+        XCTAssertTrue(notesBefore.isEmpty, ".gitkeep is hidden from note lists")
         await session.engine.sync(.background)
-        XCTAssertEqual(session.store.status(of: "projects/Ideas/_folder.md"), .synced, "empty subfolder is already on GitHub")
+        XCTAssertEqual(session.store.status(of: "projects/Ideas/.gitkeep"), .synced, "empty subfolder is already on GitHub")
 
         router.open(.folder(path))
         await waitToSee("list.projects/Ideas")
@@ -2035,13 +2035,13 @@ extension ScreenWalkTests {
         try await start(stack: false, dark: true)
         await session.engine.start()
 
-        // 1. Create subfolder `ideas/jj` -> auto-syncs `ideas/jj/_folder.md` without manual sync.
+        // 1. Create subfolder `ideas/jj` -> auto-syncs `ideas/jj/.gitkeep` without manual sync.
         guard case let .success(sub) = await app.createFolder(named: "jj", in: "ideas") else {
             return XCTFail("expected subfolder")
         }
         XCTAssertEqual(sub, "ideas/jj")
         await waitUntil("subfolder synced to repo") {
-            self.session.store.status(of: "ideas/jj/_folder.md") == .synced && self.session.store.journal.outboxCount() == 0
+            self.session.store.status(of: "ideas/jj/.gitkeep") == .synced && self.session.store.journal.outboxCount() == 0
         }
         let jjNotes = await session.store.index.notes(inFolder: "ideas/jj")
         XCTAssertTrue(jjNotes.isEmpty)
@@ -2052,7 +2052,7 @@ extension ScreenWalkTests {
         }
         XCTAssertEqual(renamed, "ideas/kk")
         await waitUntil("renamed subfolder synced") {
-            self.session.store.status(of: "ideas/kk/_folder.md") == .synced && self.session.store.journal.outboxCount() == 0
+            self.session.store.status(of: "ideas/kk/.gitkeep") == .synced && self.session.store.journal.outboxCount() == 0
         }
 
         // 3. Pin, duplicate, and move a note -> each action auto-syncs immediately.
@@ -2093,7 +2093,7 @@ extension ScreenWalkTests {
         XCTAssertTrue(restoredPath.hasPrefix("recipes/"))
         XCTAssertTrue(app.folderTree.first { $0.name == "projects" }?.children.contains { $0.path == "projects/kk" } == true)
         await waitUntil("vacated folder preserved on repo") {
-            self.session.store.status(of: "projects/kk/_folder.md") == .synced && self.session.store.journal.outboxCount() == 0
+            self.session.store.status(of: "projects/kk/.gitkeep") == .synced && self.session.store.journal.outboxCount() == 0
         }
 
         // 6. Delete note immediately and delete empty subfolder `projects/kk` -> both sync immediately.
