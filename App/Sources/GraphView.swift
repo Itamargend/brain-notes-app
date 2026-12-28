@@ -126,6 +126,7 @@ struct GraphView: View {
                             neighbor: isNeighbor(placement.node.path),
                             dimmed: isDimmed(placement.node.path),
                             scale: pillScale,
+                            inSection: isInTopLevelSection(placement.node.folder),
                             action: { tapNode(placement.node) }
                         )
                         .position(placement.point)
@@ -351,6 +352,13 @@ struct GraphView: View {
         return false
     }
 
+    /// Mirrors Home: a top-level folder counts as a section once it has a visible subfolder.
+    private func isInTopLevelSection(_ folder: String) -> Bool {
+        guard !folder.isEmpty else { return false }
+        let top = folder.split(separator: "/").first.map(String.init) ?? folder
+        return app.folders.contains { $0.isTopLevelSection && PathPolicy.sameLocation($0.path, top) }
+    }
+
     private func isNeighbor(_ path: String) -> Bool {
         guard let selectedPath, let snapshot else { return false }
         return snapshot.graph.neighbors(of: selectedPath).contains(path)
@@ -506,6 +514,8 @@ private struct GraphNodePill: View {
     let neighbor: Bool
     let dimmed: Bool
     let scale: CGFloat
+    /// The note's top-level folder is a Home section (a top-level folder with subfolders).
+    let inSection: Bool
     let action: () -> Void
 
     var body: some View {
@@ -538,8 +548,7 @@ private struct GraphNodePill: View {
     private var symbol: String {
         if PathPolicy.isInInbox(node.path) { return "tray" }
         guard !node.folder.isEmpty else { return "note.text" }
-        let top = node.folder.split(separator: "/").first.map(String.init) ?? node.folder
-        return PathPolicy.isSectionFolder(top) ? "rectangle.3.group" : "folder"
+        return inSection ? "rectangle.3.group" : "folder"
     }
 
     private var foreground: Color {
