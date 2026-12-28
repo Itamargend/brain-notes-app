@@ -20,9 +20,6 @@ final class SVGWebDisplayView: SVGDisplayBaseView {
 
     init(data: Data) {
         let configuration = WKWebViewConfiguration()
-        let preferences = WKPreferences()
-        preferences.javaScriptEnabled = false
-        configuration.preferences = preferences
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
