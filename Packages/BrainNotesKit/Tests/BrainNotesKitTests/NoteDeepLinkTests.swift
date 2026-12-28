@@ -27,6 +27,10 @@ import Testing
         let inbox = NoteDeepLink.parse(url("brainnotes://page/_inbox/quick-capture"))
         #expect(inbox?.relativePath == "_inbox/quick-capture")
 
+        let nestedUnderscore = NoteDeepLink.parse(url("brainnotes://page/projects/_internal/note"))
+        #expect(nestedUnderscore?.relativePath == "projects/_internal/note")
+        #expect(nestedUnderscore?.candidateNotePath == "projects/_internal/note.md")
+
         // A literal `%` in a note filename encodes as `%25` and round-trips cleanly.
         let pctURL = NoteDeepLink.url(forPath: "notes/100% done.md")
         #expect(pctURL?.absoluteString == "brainnotes://page/notes/100%25%20done")
@@ -109,7 +113,6 @@ import Testing
             "brainnotes://page/private/secret",
             "brainnotes://page/_capture/draft",
             "brainnotes://page/_trash/deleted",
-            "brainnotes://page/projects/_internal/note",
             "brainnotes://page/projects/_folder",
             "brainnotes://page/.md",
             "brainnotes://page/people/.md",
@@ -158,6 +161,10 @@ import Testing
 
         let withExt = NoteDeepLink.parse(url("https://brain-notes-app.vercel.app/open#people/alex-rivera.md"))
         #expect(withExt?.relativePath == "people/alex-rivera")
+
+        let templates = NoteDeepLink.parse(url("https://brain-notes-app.vercel.app/open#_templates/daily"))
+        #expect(templates?.relativePath == "_templates/daily")
+        #expect(NoteDeepLink.universalURL(forPath: "_templates/daily.md") != nil)
 
         let builtASCII = NoteDeepLink.universalURL(forPath: "people/alex-rivera.md")
         #expect(builtASCII?.absoluteString == "https://brain-notes-app.vercel.app/open#people/alex-rivera")
@@ -209,7 +216,6 @@ import Testing
             "https://brain-notes-app.vercel.app/open#private/secret",
             "https://brain-notes-app.vercel.app/open#_capture/draft",
             "https://brain-notes-app.vercel.app/open#_trash/deleted",
-            "https://brain-notes-app.vercel.app/open#_templates/t",
             "https://brain-notes-app.vercel.app/open#projects/_folder",
         ]
 

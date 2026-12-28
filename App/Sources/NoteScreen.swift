@@ -1116,7 +1116,7 @@ extension AttentionItem {
 }
 
 /// Apple Notes–style folder picker for moving an existing note to Inbox, the top-level Notes root,
-/// or a folder. Underscore sections group their folders without becoming pretend folders themselves.
+/// or a folder. Top-level folders with visible subfolders group those folders as sections.
 struct MoveNoteSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -1170,14 +1170,14 @@ struct MoveNoteSheet: View {
 
     private var sectionGroups: [SectionOptions] {
         app.folders.compactMap { node in
-            guard PathPolicy.isSectionFolder(node.path) else { return nil }
+            guard node.isTopLevelSection else { return nil }
             let options = flattened(node.children)
             return options.isEmpty ? nil : SectionOptions(node: node, options: options)
         }
     }
 
     private var topLevelFolderOptions: [FolderOption] {
-        flattened(app.folders.filter { !PathPolicy.isSectionFolder($0.path) })
+        flattened(app.folders.filter { !$0.isTopLevelSection })
     }
 
     var body: some View {

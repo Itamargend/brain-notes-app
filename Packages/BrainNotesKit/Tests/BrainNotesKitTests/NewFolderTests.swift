@@ -71,11 +71,11 @@ import Testing
         }
         // `.git`'s leading dot is cleaned away, so it becomes the ordinary folder `git`.
         #expect(try store.createFolder(named: ".git", in: "") == "git")
-        // A top-level underscore folder is the stored form of a section. Nested underscore folders stay internal.
+        // Underscore folders are ordinary Obsidian folders at every depth.
         #expect(try store.createFolder(named: "_hidden", in: "") == "_hidden")
-        #expect(throws: NoteStore.FolderProblem.notAllowed) { try store.createFolder(named: "_hidden", in: "git") }
+        #expect(try store.createFolder(named: "_hidden", in: "git") == "git/_hidden")
         #expect(throws: NoteStore.FolderProblem.notAllowed) { try store.createFolder(named: "x", in: String(repeating: "long/", count: 200)) }
-        #expect(Set(store.files.emptyFolders()) == Set(["git", "_hidden"]), "nothing else reached the disk")
+        #expect(Set(store.files.emptyFolders()) == Set(["git/_hidden", "_hidden"]), "nothing else reached the disk")
     }
 
     @Test func aNameTakenInAnySpellingIsSaidToBeTaken() throws {
@@ -200,6 +200,7 @@ import Testing
         let ideasNode = try #require(secondTree.first { $0.path == "ideas" })
         #expect(ideasNode.children.map(\.path) == ["ideas/jj"])
         #expect(ideasNode.children[0].totalCount == 0)
+        #expect(ideasNode.isTopLevelSection, "a real placeholder-backed empty subfolder makes its top-level parent a section")
 
         // 3. Pre-existing local empty folders (created before Build 14) auto-receive `_folder.md` and sync to GitHub.
         _ = try h.store.createFolder(named: "legacy-empty", in: "ideas")

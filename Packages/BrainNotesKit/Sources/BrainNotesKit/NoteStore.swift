@@ -596,7 +596,7 @@ public final class NoteStore: @unchecked Sendable {
     }
 
     /// Removes an empty folder (and any `_folder.md` placeholder files inside it) from disk and the journal.
-    /// Refuses if ANY non-placeholder tracked file (visible, hidden `_`-subfolder, or held-back) exists inside.
+    /// Refuses if ANY non-placeholder tracked file (visible or held-back) exists inside.
     /// Returns the placeholder paths that were deleted (so Undo can restore them if needed).
     @discardableResult
     public func removeEmptyOrPlaceholderFolder(_ folder: String) throws -> [String] {
@@ -605,7 +605,7 @@ public final class NoteStore: @unchecked Sendable {
         let foldedPrefix = foldKey(cleanFolder) + "/"
         let activePaths = try journal.queue.read { db in try Journal.activeFilePaths(db) }
         let inside = activePaths.filter { MovePaths.hasPrefix(foldKey($0), foldedPrefix) }
-        // Refuse if ANY non-placeholder tracked file exists (visible, hidden `_`-subfolder, or held-back).
+        // Refuse if ANY non-placeholder tracked file exists (visible or held-back).
         guard inside.allSatisfy(FolderPlaceholder.isPlaceholder) else { return [] }
         var deletedPlaceholders: [String] = []
         for p in inside {
@@ -727,7 +727,7 @@ public final class NoteStore: @unchecked Sendable {
 
     public enum FolderProblem: Error, Equatable, Sendable {
         case noName
-        /// A name the sync rules refuse: `private`, a leading dot or `_`, or one ending in `.md`.
+        /// A name the sync rules refuse: `private`, `_capture`, `_trash`, a leading dot, or one ending in `.md`.
         case notAllowed
         case alreadyExists
         /// The folder holds attachments, non-syncable files on GitHub, or held-back notes over 1 MiB.

@@ -411,6 +411,18 @@ final class EditorSpikeTests: XCTestCase {
         XCTAssertTrue(macSection.contains("allowsFolderDrop: true"), "section headers remain drop targets for folders")
     }
 
+    /// New Section uses ordinary folder storage: no leading underscore is added or stripped, and section
+    /// presentation comes from the visible folder tree instead of a path naming convention.
+    func testNewSectionCreationUsesOrdinaryFolderNames() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
+        XCTAssertFalse(folders.contains("sectionStorageName"), "New Section must not add a leading underscore")
+        XCTAssertFalse(folders.contains("isSectionFolder"), "section presentation no longer comes from underscore paths")
+        XCTAssertTrue(folders.contains("app.createFolder(named: typed, in: parent)"), "New Section stores the typed folder name unchanged")
+        XCTAssertTrue(folders.contains("router.open(.folder(path))"), "the new ordinary folder opens so its first subfolder can be added")
+        XCTAssertTrue(folders.contains("filter(\\.isTopLevelSection)"), "sections come from visible top-level folders with subfolders")
+    }
+
     func testTheNumberedListButtonIsNextToTheBulletedOne() throws {
         let listSection = try XCTUnwrap(EditorBar.styleMenu.first { $0.contains(.bullet) })
         let bullet = try XCTUnwrap(listSection.firstIndex(of: .bullet))
