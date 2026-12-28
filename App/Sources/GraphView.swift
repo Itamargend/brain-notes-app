@@ -30,6 +30,8 @@ struct GraphView: View {
     @State private var panMoved = false
     @State private var pinchStart: CGFloat?
 
+    fileprivate static let pillHeight: CGFloat = 36
+
     private let minimumScale: CGFloat = 0.15
     private let maximumScale: CGFloat = 3
 
@@ -119,6 +121,7 @@ struct GraphView: View {
                     ForEach(pills) { placement in
                         GraphNodePill(
                             node: placement.node,
+                            width: placement.width,
                             selected: placement.node.path == selectedPath,
                             neighbor: isNeighbor(placement.node.path),
                             dimmed: isDimmed(placement.node.path),
@@ -196,14 +199,14 @@ struct GraphView: View {
             let color: Color
             let lineWidth: CGFloat
             if selectedPath == nil {
-                color = ink.opacity(colorScheme == .dark ? 0.22 : 0.16)
-                lineWidth = 0.85
+                color = ink.opacity(colorScheme == .dark ? 0.24 : 0.28)
+                lineWidth = 0.95
             } else if connectedToSelection {
-                color = Color.accentColor.opacity(0.68)
-                lineWidth = 1.35
+                color = Color.accentColor.opacity(0.72)
+                lineWidth = 1.45
             } else {
-                color = ink.opacity(0.055)
-                lineWidth = 0.7
+                color = ink.opacity(0.075)
+                lineWidth = 0.75
             }
             context.stroke(line, with: .color(color), lineWidth: lineWidth)
         }
@@ -287,10 +290,15 @@ struct GraphView: View {
             candidates.formUnion(required)
         }
 
+        func promotionRank(_ node: NoteGraphNode) -> Int {
+            if node.path == selectedPath { return 0 }
+            if required.contains(node.path) { return 1 }
+            return 2
+        }
         let sorted = candidates.compactMap { byPath[$0] }.sorted { lhs, rhs in
-            let lhsRequired = required.contains(lhs.path)
-            let rhsRequired = required.contains(rhs.path)
-            if lhsRequired != rhsRequired { return lhsRequired }
+            let lhsRank = promotionRank(lhs)
+            let rhsRank = promotionRank(rhs)
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
             if lhs.degree != rhs.degree { return lhs.degree > rhs.degree }
             return (order[lhs.path] ?? 0) < (order[rhs.path] ?? 0)
         }
@@ -305,24 +313,36 @@ struct GraphView: View {
             let placement = GraphPillPlacement(
                 node: node,
                 point: screenPoint(for: graphPoint, size: size),
-                width: estimatedPillWidth(for: node)
+                width: pillWidth(for: node)
             )
-            if nodes.count > 30, !isRequired, overlapsExistingPill(placement, in: placements) { continue }
+            if !isRequired, !pillIsFullyVisible(placement, in: size) { continue }
+            if overlapsExistingPill(placement, in: placements) { continue }
             placements.append(placement)
             if !isRequired { optionalCount += 1 }
         }
         return placements
     }
 
-    private func estimatedPillWidth(for node: NoteGraphNode) -> CGFloat {
-        min(176, max(76, 34 + CGFloat(node.title.count) * 7.2)) * pillScale
+    private func pillWidth(for node: NoteGraphNode) -> CGFloat {
+        min(176, max(88, 47 + CGFloat(node.title.count) * 7.1))
+    }
+
+    private func pillIsFullyVisible(_ placement: GraphPillPlacement, in size: CGSize) -> Bool {
+        let halfWidth = placement.width * pillScale / 2 + 2
+        let halfHeight = Self.pillHeight * pillScale / 2 + 2
+        return placement.point.x >= halfWidth
+            && placement.point.x <= size.width - halfWidth
+            && placement.point.y >= halfHeight
+            && placement.point.y <= size.height - halfHeight
     }
 
     private func overlapsExistingPill(_ candidate: GraphPillPlacement, in existing: [GraphPillPlacement]) -> Bool {
-        let height = 34 * pillScale
+        let height = Self.pillHeight * pillScale
+        let candidateWidth = candidate.width * pillScale
         for other in existing {
-            let xLimit = (candidate.width + other.width) / 2 + 8
-            let yLimit = height + 6
+            let otherWidth = other.width * pillScale
+            let xLimit = (candidateWidth + otherWidth) / 2 + 10
+            let yLimit = height + 10
             if abs(candidate.point.x - other.point.x) < xLimit,
                abs(candidate.point.y - other.point.y) < yLimit {
                 return true
@@ -364,8 +384,9 @@ struct GraphView: View {
     private func fitGraph(in size: CGSize, animated: Bool = false) {
         guard size.width > 1, size.height > 1,
               let snapshot, !snapshot.layout.positions.isEmpty else { return }
-        let xs = snapshot.layout.positions.values.map(\.x)
-        let ys = snapshot.layout.positions.values.map(\.y)
+        let positions = fittingPositions(in: snapshot)
+        let xs = positions.map(\.x)
+        let ys = positions.map(\.y)
         guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return }
 
         let padding = 96.0
@@ -386,6 +407,14 @@ struct GraphView: View {
         } else {
             apply()
         }
+    }
+
+    private func fittingPositions(in snapshot: NoteGraphSnapshot) -> [GraphPoint] {
+        let connected = snapshot.graph.nodes.compactMap { node -> GraphPoint? in
+            guard node.degree > 0 else { return nil }
+            return snapshot.layout.positions[node.path]
+        }
+        return connected.count >= 2 ? connected : Array(snapshot.layout.positions.values)
     }
 
     private func panAndTapGesture(size: CGSize, pills: [GraphPillPlacement]) -> some Gesture {
@@ -472,6 +501,7 @@ struct GraphView: View {
 
 private struct GraphNodePill: View {
     let node: NoteGraphNode
+    let width: CGFloat
     let selected: Bool
     let neighbor: Bool
     let dimmed: Bool
@@ -483,16 +513,18 @@ private struct GraphNodePill: View {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .medium))
+                    .frame(width: 12)
                     .accessibilityHidden(true)
                 Text(node.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .frame(maxWidth: max(32, width - 46), alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: 176)
+            .padding(.horizontal, 14)
+            .frame(width: width, height: GraphView.pillHeight)
             .foregroundStyle(foreground)
+            .clipShape(Capsule(style: .continuous))
             .glassEffect(glass, in: .capsule)
             .scaleEffect(scale)
             .opacity(dimmed ? 0.36 : 1)
