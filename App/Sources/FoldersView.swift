@@ -227,9 +227,6 @@ private func homeFoldersInOrder(_ folders: [FolderNode], preferences: ListPrefer
 struct FoldersView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
-    #if os(iOS)
-    @Environment(\.inkwellOpenSidebar) private var openInkwellSidebar
-    #endif
     @Environment(FolderDialogCenter.self) private var folderDialogs
     @State private var query = LaunchOptions.current.screen == "search" ? "books" : ""
     @State private var movingNotePath: String?
@@ -279,18 +276,6 @@ struct FoldersView: View {
 
     @ToolbarContentBuilder
     private var homeToolbarContent: some ToolbarContent {
-            #if os(iOS)
-            if router.usesStack {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        openInkwellSidebar()
-                    } label: {
-                        Label("Menu", systemImage: "line.3.horizontal")
-                    }
-                    .accessibilityIdentifier("inkwell.sidebar.open")
-                }
-            }
-            #endif
             ToolbarItem(placement: .statusIcon) {
                 SyncStatusButton()
             }

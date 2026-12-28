@@ -69,9 +69,6 @@
 		FD683B8E9261B3550DB68074 /* BrainNotesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897A48485FA96518CFF9BABB /* BrainNotesApp.swift */; };
 		FEFFB8E9FA4E527901BB374B /* NoteScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 773ABD77B43F35BEB7874BBF /* NoteScreen.swift */; };
 		FF6952ED97C661198CBC7518 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D46B8A67655AE8EDE3BE44A /* SpotlightIndex.swift */; };
-		5EE17480EA7B6BCC4BC4E062 /* InkwellSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0209F1E52B32DAEA53A5500F /* InkwellSidebar.swift */; };
-		25D23F51E23D88053ADC516F /* LibreCaslonText-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */; };
-		83AA605A56D824A6E6E5C72B /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = C4683560F069927D9DF5CA09 /* OFL.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -158,9 +155,6 @@
 		F33ADAAB9CC93F90BC5A0AF8 /* BlackHoleTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleTimeline.swift; sourceTree = "<group>"; };
 		F71426F1D265FD4EAF56A4FD /* BrainNotesAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BrainNotesAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDF34C314375BCC9F7B7FE64 /* TableGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableGrid.swift; sourceTree = "<group>"; };
-		0209F1E52B32DAEA53A5500F /* InkwellSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkwellSidebar.swift; sourceTree = "<group>"; };
-		A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */ = {isa = PBXFileReference; path = "LibreCaslonText-Regular.ttf"; sourceTree = "<group>"; };
-		C4683560F069927D9DF5CA09 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -203,7 +197,6 @@
 			isa = PBXGroup;
 			children = (
 				2092565B0B80B4740FF86047 /* Localizable.xcstrings */,
-				B2F5C53D0D64E2A89DBE1959 /* Fonts */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -296,7 +289,6 @@
 				25B1BB4B21AD253958750E25 /* EditorToolbar.swift */,
 				A59CE46BE9E005805AB2A7EF /* FoldersView.swift */,
 				7F93E7E07C70676E11505B97 /* InAppWebSession.swift */,
-				0209F1E52B32DAEA53A5500F /* InkwellSidebar.swift */,
 				92A5531DFFAD17E4C41B14AF /* LivePreview.swift */,
 				262FF8A379E286AB943FEF3B /* Localization.swift */,
 				ACB45D0A812B3FEEFC14E0E5 /* MarkdownViews.swift */,
@@ -328,15 +320,6 @@
 			);
 			name = "brain-notes-app";
 			path = ..;
-			sourceTree = "<group>";
-		};
-		B2F5C53D0D64E2A89DBE1959 /* Fonts */ = {
-			isa = PBXGroup;
-			children = (
-				A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */,
-				C4683560F069927D9DF5CA09 /* OFL.txt */,
-			);
-			path = Fonts;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -457,8 +440,6 @@
 				0912E7B4372C2A5AEC399981 /* Brain.icon in Resources */,
 				D692384CFC64FCA8E30250D2 /* DemoFixtures in Resources */,
 				8AAE8C0210BC38AD91074278 /* Localizable.xcstrings in Resources */,
-				25D23F51E23D88053ADC516F /* LibreCaslonText-Regular.ttf in Resources */,
-				83AA605A56D824A6E6E5C72B /* OFL.txt in Resources */,
 				1C9A356F0BD9F8D47E477102 /* PrivacyInfo.xcprivacy in Resources */,
 				9E666E51CE5E0132B371149E /* demo-brain in Resources */,
 			);
@@ -542,7 +523,6 @@
 				EC2889B8C8B576139C35F24B /* EditorToolbar.swift in Sources */,
 				361C1454218CA1C26AEFB3B5 /* FoldersView.swift in Sources */,
 				681D342D3AC8F9D80E4F1BF4 /* InAppWebSession.swift in Sources */,
-				5EE17480EA7B6BCC4BC4E062 /* InkwellSidebar.swift in Sources */,
 				AACA5284DD1CE83E3A379590 /* LivePreview.swift in Sources */,
 				0531A6CC7CCED60FCC332C9C /* Localization.swift in Sources */,
 				127DFCB972A28B3BAF9B17E7 /* MarkdownViews.swift in Sources */,

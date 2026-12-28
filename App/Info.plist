@@ -6,10 +6,6 @@
 	<string>$(BN_GITHUB_CLIENT_ID)</string>
 	<key>BNGitHubAppSlug</key>
 	<string>$(BN_GITHUB_APP_SLUG)</string>
-	<key>UIAppFonts</key>
-	<array>
-		<string>LibreCaslonText-Regular.ttf</string>
-	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -36,23 +36,6 @@ targets:
         buildPhase: resources
     dependencies:
       - package: BrainNotesKit
-    info:
-      path: Info.plist
-      properties:
-        BNGitHubClientID: "$(BN_GITHUB_CLIENT_ID)"
-        BNGitHubAppSlug: "$(BN_GITHUB_APP_SLUG)"
-        UIAppFonts:
-          - LibreCaslonText-Regular.ttf
-        CFBundleURLTypes:
-          - CFBundleTypeRole: Editor
-            CFBundleURLName: com.itamargendelman.brainnotes.setup
-            CFBundleURLSchemes:
-              - brainnotes
-        UTExportedTypeDeclarations:
-          - UTTypeConformsTo:
-              - public.data
-            UTTypeDescription: Brain Notes Drag Payload
-            UTTypeIdentifier: com.itamargendelman.brainnotes.drag-payload
     settings:
       base:
         PRODUCT_NAME: BrainNotes
