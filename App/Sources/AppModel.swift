@@ -192,6 +192,11 @@ final class AppModel {
     private(set) var account: BrainAccount?
     private(set) var session: BrainSession?
     private(set) var snapshot = SyncSnapshot()
+    /// Short-lived confirmation after edits this device was waiting on have reached GitHub. Central, because the
+    /// transition belongs to the sync stream, not to whichever Home toolbar happened to be on screen.
+    private(set) var showsSyncedConfirmation = false
+    private var syncedConfirmation = SyncedConfirmationState()
+    private var syncedConfirmationExpiry: Task<Void, Never>?
     private(set) var isUserPaused = false
     private(set) var discoveryState: DiscoveryViewState = .loading
     private(set) var repoIssue: RepoIssue?
@@ -926,6 +931,7 @@ final class AppModel {
         inboxCount = 0
         statuses = [:]
         snapshot = SyncSnapshot()
+        resetSyncedConfirmation()
         changedPaths = []
         moved = nil
         undoDismissTask?.cancel()
@@ -2180,6 +2186,38 @@ final class AppModel {
 
     // MARK: engine events
 
+    private func updateSyncedConfirmation(with snapshot: SyncSnapshot) {
+        let wasVisible = syncedConfirmation.isVisible
+        syncedConfirmation.update(with: snapshot)
+        if syncedConfirmation.isVisible {
+            showsSyncedConfirmation = true
+            guard !wasVisible else { return }
+            syncedConfirmationExpiry?.cancel()
+            syncedConfirmationExpiry = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, let self else { return }
+                expireSyncedConfirmation()
+            }
+        } else {
+            showsSyncedConfirmation = false
+            syncedConfirmationExpiry?.cancel()
+            syncedConfirmationExpiry = nil
+        }
+    }
+
+    private func expireSyncedConfirmation() {
+        syncedConfirmation.expire()
+        showsSyncedConfirmation = false
+        syncedConfirmationExpiry = nil
+    }
+
+    private func resetSyncedConfirmation() {
+        syncedConfirmation = SyncedConfirmationState()
+        showsSyncedConfirmation = false
+        syncedConfirmationExpiry?.cancel()
+        syncedConfirmationExpiry = nil
+    }
+
     private func listen(to s: BrainSession) {
         isUserPaused = s.isUserPaused
         listener?.cancel()
@@ -2191,6 +2229,7 @@ final class AppModel {
                 switch event {
                 case let .snapshot(snap):
                     self.snapshot = snap
+                    self.updateSyncedConfirmation(with: snap)
                     if case .paused(.user) = snap.state {
                         self.isUserPaused = true
                     } else {

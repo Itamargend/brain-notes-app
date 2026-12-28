@@ -2,6 +2,8 @@ import BrainNotesKit
 import SwiftUI
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 enum FolderDialog: Equatable {
@@ -1802,14 +1804,28 @@ private struct FolderMoveSubmenuItems: View {
 }
 
 /// The whole device's sync state as an icon. A tap says what it means and offers what can be done about it.
+/// A healthy sync is only a short confirmation after pending local changes reach GitHub, not permanent chrome.
 struct SyncStatusButton: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
 
     var body: some View {
-        StatusIconButton(badge: .sync(app.snapshot, now: Date()), identifier: "sync.pill", action: action) {
-            EmptyView()
+        let snapshot = app.snapshot
+        let badge = StatusBadge.sync(snapshot, now: Date())
+        let showsStatus = badge.symbol != "checkmark.circle" || app.showsSyncedConfirmation
+
+        Group {
+            if showsStatus {
+                StatusIconButton(badge: badge, identifier: "sync.pill", action: action) {
+                    EmptyView()
+                }
+                .transition(.opacity)
+            } else {
+                InkwellWordmark()
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.18), value: showsStatus)
     }
 
     private var action: StatusAction? {
@@ -1825,6 +1841,32 @@ struct SyncStatusButton: View {
         default:
             nil
         }
+    }
+}
+
+private struct InkwellWordmark: View {
+    var body: some View {
+        Text(verbatim: "Inkwell")
+            .font(InkwellTypography.wordmark(size: 24))
+            .foregroundStyle(.primary)
+            .fixedSize()
+            .frame(minHeight: 30)
+            .accessibilityIdentifier("inkwell.wordmark")
+    }
+}
+
+private enum InkwellTypography {
+    static func wordmark(size: CGFloat) -> Font {
+        #if os(iOS)
+        if UIFont(name: "LibreCaslonText-Regular", size: size) != nil {
+            return .custom("LibreCaslonText-Regular", size: size)
+        }
+        #else
+        if NSFont(name: "LibreCaslonText-Regular", size: size) != nil {
+            return .custom("LibreCaslonText-Regular", size: size)
+        }
+        #endif
+        return .system(size: size, design: .serif)
     }
 }
 

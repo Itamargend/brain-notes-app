@@ -45,6 +45,8 @@
 		76FE711BC78F3ECA53FB1771 /* BrainNotesTableUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FF90EADA7427F0FBAD064E /* BrainNotesTableUITests.swift */; };
 		7885D1DD3F9C7672B9EA0C46 /* TableGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF34C314375BCC9F7B7FE64 /* TableGrid.swift */; };
 		8AAE8C0210BC38AD91074278 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 2092565B0B80B4740FF86047 /* Localizable.xcstrings */; };
+		25D23F51E23D88053ADC516F /* LibreCaslonText-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */; };
+		83AA605A56D824A6E6E5C72B /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = C4683560F069927D9DF5CA09 /* OFL.txt */; };
 		8F5E848FE25CB037AB49A288 /* BrainNotesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFD0136F5CA3A62D8BA49772 /* BrainNotesUITests.swift */; };
 		8F8E63F7B32DD3155326099C /* OnboardingFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9943864196A3EDB1ED6490F8 /* OnboardingFlow.swift */; };
 		903A3EF2F5B64E9E8BBA1510 /* TableGridUIKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63626FF591ABF0ABA3FE2F5D /* TableGridUIKit.swift */; };
@@ -155,6 +157,8 @@
 		F33ADAAB9CC93F90BC5A0AF8 /* BlackHoleTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleTimeline.swift; sourceTree = "<group>"; };
 		F71426F1D265FD4EAF56A4FD /* BrainNotesAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BrainNotesAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDF34C314375BCC9F7B7FE64 /* TableGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableGrid.swift; sourceTree = "<group>"; };
+		A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "LibreCaslonText-Regular.ttf"; sourceTree = "<group>"; };
+		C4683560F069927D9DF5CA09 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -197,6 +201,7 @@
 			isa = PBXGroup;
 			children = (
 				2092565B0B80B4740FF86047 /* Localizable.xcstrings */,
+				B2F5C53D0D64E2A89DBE1959 /* Fonts */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -216,6 +221,15 @@
 				E4F9508932E126B31F968BCA /* demo-brain */,
 			);
 			path = Fixtures;
+			sourceTree = "<group>";
+		};
+		B2F5C53D0D64E2A89DBE1959 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				A7DE3EFFD64A0AC146F93D07 /* LibreCaslonText-Regular.ttf */,
+				C4683560F069927D9DF5CA09 /* OFL.txt */,
+			);
+			path = Fonts;
 			sourceTree = "<group>";
 		};
 		A6981051D47A2C418F3D9580 = {
@@ -440,6 +454,8 @@
 				0912E7B4372C2A5AEC399981 /* Brain.icon in Resources */,
 				D692384CFC64FCA8E30250D2 /* DemoFixtures in Resources */,
 				8AAE8C0210BC38AD91074278 /* Localizable.xcstrings in Resources */,
+				25D23F51E23D88053ADC516F /* LibreCaslonText-Regular.ttf in Resources */,
+				83AA605A56D824A6E6E5C72B /* OFL.txt in Resources */,
 				1C9A356F0BD9F8D47E477102 /* PrivacyInfo.xcprivacy in Resources */,
 				9E666E51CE5E0132B371149E /* demo-brain in Resources */,
 			);
@@ -583,7 +599,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Brain Notes";
+				INFOPLIST_KEY_CFBundleDisplayName = Inkwell;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -789,7 +805,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Brain Notes";
+				INFOPLIST_KEY_CFBundleDisplayName = Inkwell;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

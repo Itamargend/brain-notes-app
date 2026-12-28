@@ -862,6 +862,33 @@ final class ScreenWalkTests: XCTestCase {
         }
     }
 
+    func testSyncedConfirmationAppearsOnlyAfterPendingEditsReachIdle() {
+        var snapshot = SyncSnapshot()
+        var confirmation = SyncedConfirmationState()
+
+        confirmation.update(with: snapshot)
+        XCTAssertFalse(confirmation.isVisible, "a clean launch has nothing to confirm")
+
+        snapshot.unsynced = 2
+        confirmation.update(with: snapshot)
+        XCTAssertFalse(confirmation.isVisible)
+
+        snapshot.state = .pushing
+        confirmation.update(with: snapshot)
+        XCTAssertFalse(confirmation.isVisible)
+
+        snapshot.unsynced = 0
+        snapshot.state = .idle
+        confirmation.update(with: snapshot)
+        XCTAssertTrue(confirmation.isVisible)
+
+        confirmation.expire()
+        XCTAssertFalse(confirmation.isVisible)
+
+        confirmation.update(with: snapshot)
+        XCTAssertFalse(confirmation.isVisible, "staying clean does not bring the checkmark back")
+    }
+
     func testEverySyncStateHasAnIconWordsAndADetail() {
         let states: [SyncState] = [.idle, .checking, .pulling, .merging, .applying, .pushing, .verifying,
                                    .firstSync(.downloading), .firstSync(.verifying(done: 1, total: 2)), .firstSync(.indexing(done: 1, total: 2)),
