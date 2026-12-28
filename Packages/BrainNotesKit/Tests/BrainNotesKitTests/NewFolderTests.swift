@@ -117,10 +117,19 @@ import Testing
         #expect(try store.createFolder(named: "new", in: "projects") == "Projects/new")
     }
 
-    /// Why not a `.gitkeep`: the rules every commit passes through refuse it, so it could never reach GitHub.
-    @Test func aGitkeepCouldNeverSync() {
-        #expect(!PathPolicy.isSyncable("a/.gitkeep"))
-        #expect(checkPath("a/.gitkeep") != nil)
+    /// `.gitkeep` is the one dotfile allowed through the portable path rules, so empty Obsidian-style folders can sync.
+    /// Other dotfiles and a root-level `.gitkeep` stay blocked.
+    @Test func aNestedGitkeepCanSyncButOtherDotfilesCannot() {
+        #expect(PathPolicy.isSyncable("a/.gitkeep"))
+        #expect(checkPath("a/.gitkeep") == nil)
+        #expect(checkPath(".gitkeep") == .dotSegment)
+        #expect(checkPath("a/.obsidian") == .dotSegment)
+        #expect(checkPath(".obsidian/.gitkeep") == .dotSegment)
+        #expect(checkPath(".trash/.gitkeep") == .dotSegment)
+        #expect(checkPath("a/.config/.gitkeep") == .dotSegment)
+        #expect(!PathPolicy.isVisible("a/.gitkeep"), "it backs a folder but is not a note row")
+        #expect(FolderPlaceholder.isPlaceholder("a/.gitkeep"))
+        #expect(FolderPlaceholder.isPlaceholder("a/_folder.md"), "legacy placeholders remain handled")
     }
 
     @Test func anEmptyFolderSurvivesARestart() throws {
@@ -180,17 +189,17 @@ import Testing
         let second = try h.secondDevice()
         await second.sync()
 
-        // 1. Creating a subfolder queues `ideas/jj/_folder.md`, keeps it out of SearchIndex, and syncs to GitHub.
+        // 1. Creating a subfolder queues `ideas/jj/.gitkeep`, keeps it out of SearchIndex, and syncs to GitHub.
         let sub = try h.store.createSyncedFolder(named: "jj", in: "ideas")
         #expect(sub == "ideas/jj")
-        #expect(h.local("ideas/jj/_folder.md") == FolderPlaceholder.text)
-        #expect(await h.store.index.notes(inFolder: "ideas/jj").isEmpty, "_folder.md never shows as a note")
+        #expect(h.local("ideas/jj/.gitkeep") == FolderPlaceholder.text)
+        #expect(await h.store.index.notes(inFolder: "ideas/jj").isEmpty, ".gitkeep never shows as a note")
         #expect(await h.store.index.search("_folder").isEmpty)
         await h.sync()
-        #expect(await h.fake.text("ideas/jj/_folder.md") == FolderPlaceholder.text)
-        #expect(h.store.status(of: "ideas/jj/_folder.md") == .synced)
+        #expect(await h.fake.text("ideas/jj/.gitkeep") == FolderPlaceholder.text)
+        #expect(h.store.status(of: "ideas/jj/.gitkeep") == .synced)
 
-        // 2. Second device pulls `ideas/jj/_folder.md` and sees `ideas/jj` with 0 visible notes.
+        // 2. Second device pulls `ideas/jj/.gitkeep` and sees `ideas/jj` with 0 visible notes.
         await second.sync()
         #expect(await second.store.index.notes(inFolder: "ideas/jj").isEmpty)
         let secondTree = FolderNode.tree(
@@ -202,25 +211,25 @@ import Testing
         #expect(ideasNode.children[0].totalCount == 0)
         #expect(ideasNode.isTopLevelSection, "a real placeholder-backed empty subfolder makes its top-level parent a section")
 
-        // 3. Pre-existing local empty folders (created before Build 14) auto-receive `_folder.md` and sync to GitHub.
+        // 3. Pre-existing local empty folders (created before Build 14) auto-receive `.gitkeep` and sync to GitHub.
         _ = try h.store.createFolder(named: "legacy-empty", in: "ideas")
         let upgraded = try h.store.ensureEmptyFoldersHavePlaceholders()
-        #expect(upgraded == ["ideas/legacy-empty/_folder.md"])
+        #expect(upgraded == ["ideas/legacy-empty/.gitkeep"])
         await h.sync()
-        #expect(await h.fake.has("ideas/legacy-empty/_folder.md"))
+        #expect(await h.fake.has("ideas/legacy-empty/.gitkeep"))
 
         // 4. Renaming, moving, deleting, and immediately recreating an empty subfolder translates 1:1 to GitHub.
         let renamed = try h.store.renameFolderLocally("ideas/jj", to: "kk")
         #expect(renamed == "ideas/kk")
         await h.sync()
-        #expect(!(await h.fake.has("ideas/jj/_folder.md")))
-        #expect(await h.fake.has("ideas/kk/_folder.md"))
+        #expect(!(await h.fake.has("ideas/jj/.gitkeep")))
+        #expect(await h.fake.has("ideas/kk/.gitkeep"))
 
         let moved = try h.store.moveFolderLocally("ideas/kk", into: "")
         #expect(moved == "kk")
         await h.sync()
-        #expect(!(await h.fake.has("ideas/kk/_folder.md")))
-        #expect(await h.fake.has("kk/_folder.md"))
+        #expect(!(await h.fake.has("ideas/kk/.gitkeep")))
+        #expect(await h.fake.has("kk/.gitkeep"))
 
         // Delete while offline (pending `.delete` in outbox), confirm folder leaves activePlaceholderFolders immediately,
         // and verify recreating `"kk"` before sync succeeds cleanly.
@@ -229,11 +238,11 @@ import Testing
         let recreated = try h.store.createSyncedFolder(named: "kk", in: "")
         #expect(recreated == "kk")
         await h.sync()
-        #expect(await h.fake.has("kk/_folder.md"))
+        #expect(await h.fake.has("kk/.gitkeep"))
 
-        // Final delete removes `kk/_folder.md` from GitHub.
+        // Final delete removes `kk/.gitkeep` from GitHub.
         try h.store.removeEmptyOrPlaceholderFolder("kk")
         await h.sync()
-        #expect(!(await h.fake.has("kk/_folder.md")))
+        #expect(!(await h.fake.has("kk/.gitkeep")))
     }
 }

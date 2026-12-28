@@ -5,16 +5,19 @@ import Foundation
 /// These are ordinary Git blobs in the same repository as the notes; they never take part in text merging.
 public enum AttachmentKind: String, Sendable, CaseIterable {
     case image
+    case svg
     case pdf
 
     public static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "avif",
     ]
+    public static let svgExtensions: Set<String> = ["svg"]
     public static let pdfExtensions: Set<String> = ["pdf"]
 
     public static func kind(forPath path: String) -> AttachmentKind? {
         guard let ext = attachmentFileExtension(of: path)?.lowercased() else { return nil }
         if imageExtensions.contains(ext) { return .image }
+        if svgExtensions.contains(ext) { return .svg }
         if pdfExtensions.contains(ext) { return .pdf }
         return nil
     }
@@ -22,6 +25,7 @@ public enum AttachmentKind: String, Sendable, CaseIterable {
     public static func kind(forExtension ext: String) -> AttachmentKind? {
         let lower = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         if imageExtensions.contains(lower) { return .image }
+        if svgExtensions.contains(lower) { return .svg }
         if pdfExtensions.contains(lower) { return .pdf }
         return nil
     }
@@ -29,6 +33,7 @@ public enum AttachmentKind: String, Sendable, CaseIterable {
     public var extensions: Set<String> {
         switch self {
         case .image: Self.imageExtensions
+        case .svg: Self.svgExtensions
         case .pdf: Self.pdfExtensions
         }
     }
@@ -54,7 +59,7 @@ public enum AttachmentPolicy {
         AttachmentKind.kind(forPath: path) != nil
     }
 
-    /// Portable-path rules plus a supported image/PDF extension. Size is checked where bytes are available.
+    /// Portable-path rules plus a supported image/SVG/PDF extension. Size is checked where bytes are available.
     public static func check(path: String, byteCount: Int? = nil) -> PathBlock? {
         if let block = checkPortablePath(path) { return block }
         guard isAttachment(path) else { return .notMd }
@@ -86,7 +91,7 @@ public enum AttachmentPolicy {
     }
 }
 
-/// One standalone image/PDF embed in Markdown. The editor turns only a paragraph made solely of one of these into
+/// One standalone image/SVG/PDF embed in Markdown. The editor turns only a paragraph made solely of one of these into
 /// a visual attachment block; embeds inside running text stay ordinary editable Markdown.
 public struct AttachmentEmbed: Sendable, Equatable {
     public var target: String

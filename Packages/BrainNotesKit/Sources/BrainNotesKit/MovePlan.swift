@@ -59,19 +59,31 @@ public enum MoveProblem: Error, Equatable, Sendable {
     case remoteChanged
 }
 
-/// The file that keeps an otherwise empty folder on GitHub. Git has no empty folders, and the sync rules take only
-/// `.md` files with no dot segment, so a `.gitkeep` could never leave the device. `_folder.md` passes the rules,
-/// and its `_` marks it as the app's own file, as `_inbox` and `_trash` are.
+/// The file that keeps an otherwise empty folder on GitHub. Git has no empty folders. New folders use the
+/// ordinary `.gitkeep` convention, invisible in Obsidian's note list. Legacy `_folder.md` files remain recognized
+/// so existing vaults stay readable; no new ones are created.
 public enum FolderPlaceholder {
-    public static let fileName = "_folder.md"
+    public static let fileName = ".gitkeep"
+    public static let legacyFileName = "_folder.md"
 
-    /// What the file says, for someone who finds it on GitHub.
-    public static let text = "This file keeps an empty folder on GitHub. Brain Notes made it. It can be deleted once the folder has notes.\n"
+    /// New `.gitkeep` files are empty, as in ordinary Git working copies.
+    public static let text = ""
+    /// What legacy placeholder files say, for someone who finds one on GitHub.
+    public static let legacyText = "This file keeps an empty folder on GitHub. Brain Notes made it. It can be deleted once the folder has notes.\n"
 
     public static func path(in folder: String) -> String { folder + "/" + fileName }
+    public static func legacyPath(in folder: String) -> String { folder + "/" + legacyFileName }
 
     public static func isPlaceholder(_ path: String) -> Bool {
-        sameBytes(MovePaths.lastSegment(path), fileName)
+        fileName(at: path) != nil
+    }
+
+    /// The exact placeholder spelling used at `path`, if it is one.
+    public static func fileName(at path: String) -> String? {
+        let name = MovePaths.lastSegment(path)
+        if sameBytes(name, fileName) { return fileName }
+        if sameBytes(name, legacyFileName) { return legacyFileName }
+        return nil
     }
 
     /// Splits listed paths into notes and the folders a placeholder keeps. For the home screen:

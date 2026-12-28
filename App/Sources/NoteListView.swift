@@ -174,9 +174,11 @@ struct NoteListView: View {
     private var isAllNotes: Bool { folder == Self.allNotesToken }
 
     private var composeFolder: String? {
-        if isAllNotes || folder.isEmpty || PathPolicy.isInbox(folder) {
+        if isAllNotes || PathPolicy.isInbox(folder) {
             return nil
         }
+        // The root list intentionally passes the empty string rather than nil: nil is the app's Inbox default,
+        // while empty is a real vault-root destination.
         return folder
     }
 
@@ -1058,7 +1060,7 @@ struct NoteLinkRow: View {
 
         Button {
             let folder = SearchIndex.folder(of: note.path)
-            let targetFolder: String? = (folder.isEmpty || PathPolicy.isInbox(folder)) ? nil : folder
+            let targetFolder: String? = folder.isEmpty ? "" : PathPolicy.isInbox(folder) ? nil : folder
             app.clearNoteSelection()
             app.activePane = .editor
             router.open(.compose(folder: targetFolder, id: UUID()))

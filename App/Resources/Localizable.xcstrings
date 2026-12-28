@@ -4201,18 +4201,18 @@
         }
       }
     },
-    "Images and PDFs are stored in the attachments folder in your notes repository.": {
+    "Images, SVGs, and PDFs are stored in the attachments folder in your notes repository.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Images and PDFs are stored in the attachments folder in your notes repository."
+            "value": "Images, SVGs, and PDFs are stored in the attachments folder in your notes repository."
           }
         },
         "he": {
           "stringUnit": {
             "state": "translated",
-            "value": "תמונות וקובצי PDF נשמרים בתיקיית attachments במאגר הפתקים שלך."
+            "value": "תמונות, קובצי SVG וקובצי PDF נשמרים בתיקיית attachments במאגר הפתקים שלך."
           }
         }
       }
@@ -9395,6 +9395,118 @@
           "stringUnit": {
             "state": "translated",
             "value": "–  רשימה עם מקפים"
+          }
+        }
+      }
+    },
+    "Circular embed not shown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Circular embed not shown"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הטמעה מעגלית לא מוצגת"
+          }
+        }
+      }
+    },
+    "Double-tap to open the embedded note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-tap to open the embedded note"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "יש להקיש פעמיים כדי לפתוח את הפתק המוטמע"
+          }
+        }
+      }
+    },
+    "Embedded note %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded note %@"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתק מוטמע ⁦%@⁩"
+          }
+        }
+      }
+    },
+    "Embedded note not found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded note not found"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק המוטמע לא נמצא"
+          }
+        }
+      }
+    },
+    "Embedded section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded section"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קטע מוטמע"
+          }
+        }
+      }
+    },
+    "Loading embedded note…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading embedded note…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "טוען פתק מוטמע…"
+          }
+        }
+      }
+    },
+    "This note is empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note is empty"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הפתק הזה ריק"
           }
         }
       }

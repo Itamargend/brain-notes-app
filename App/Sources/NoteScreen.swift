@@ -483,6 +483,12 @@ struct NoteScreen: View {
             bridge.onOpenLinkDestination = { match in
                 Task { await openLink(match) }
             }
+            bridge.onOpenInlineTap = { tap in
+                openInlineTap(tap)
+            }
+            bridge.onOpenNotePath = { path in
+                Task { await app.openLinkedNote(path: path, router: router) }
+            }
             bridge.onEditorFocused = {
                 app.activePane = .editor
                 app.registerActiveEditorBridge(bridge)
@@ -499,10 +505,17 @@ struct NoteScreen: View {
             }
             app.registerActiveEditorBridge(bridge)
             await model.load(app)
+            await performPendingHeadingJump()
         }
         .onAppear {
             bridge.onOpenLinkDestination = { match in
                 Task { await openLink(match) }
+            }
+            bridge.onOpenInlineTap = { tap in
+                openInlineTap(tap)
+            }
+            bridge.onOpenNotePath = { path in
+                Task { await app.openLinkedNote(path: path, router: router) }
             }
             bridge.onEditorFocused = {
                 app.activePane = .editor
@@ -542,16 +555,29 @@ struct NoteScreen: View {
             let paths = store.journal.activeLocalPaths()
             let resolver = LinkResolver(paths: paths)
             if match.isWiki {
-                let targetName = WikiLinks.parse("[[\(match.destination)]]").first?.name ?? match.destination
+                let parsed = WikiLinks.parse("[[\(match.destination)]]").first
+                let targetName = parsed?.name ?? match.destination
+                let anchor = parsed?.heading
+                if targetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if let anchor { jumpToAnchor(anchor) }
+                    return
+                }
                 if let resolved = resolver.resolve(targetName, from: model.path),
                    PathPolicy.isLinkable(resolved),
                    !FolderPlaceholder.isPlaceholder(resolved) {
-                    openLinkedFile(resolved)
+                    openLinkedFile(resolved, anchor: anchor)
                 }
                 return
             }
-            if let resolved = resolver.resolveMarkdownLink(match.destination, from: model.path) {
-                openLinkedFile(resolved)
+            if match.destination.hasPrefix("#") {
+                jumpToAnchor(String(match.destination.dropFirst()))
+                return
+            }
+            let destinationParts = match.destination.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            let destinationPath = destinationParts.first.map(String.init) ?? match.destination
+            let markdownAnchor = destinationParts.count > 1 ? String(destinationParts[1]) : nil
+            if let resolved = resolver.resolveMarkdownLink(destinationPath, from: model.path) {
+                openLinkedFile(resolved, anchor: markdownAnchor)
                 return
             }
         }
@@ -563,13 +589,58 @@ struct NoteScreen: View {
         #endif
     }
 
-    /// Opens a resolved internal link as the kind of file it is: notes navigate, images/PDFs open in the native viewer.
-    private func openLinkedFile(_ path: String) {
+    /// A rendered tag filters the vault; a footnote reference jumps inside this note. Neither changes bytes.
+    private func openInlineTap(_ tap: MarkdownEdits.InlineTap) {
+        switch tap.kind {
+        case let .tag(name):
+            let query = "#" + name
+            if router.usesStack {
+                app.requestedHomeSearchQuery = query
+                router.path = []
+            } else {
+                app.macSearchQuery = query
+            }
+        case let .footnote(id):
+            guard let range = Footnotes.definitionRange(for: id, in: model.body) else { return }
+            bridge.scrollToRange?(range, true)
+        }
+    }
+
+    /// Opens a resolved internal link as the kind of file it is: notes navigate, media opens in the native viewer.
+    private func openLinkedFile(_ path: String, anchor: String? = nil) {
         if AttachmentPolicy.isAttachment(path) {
             shownAttachment = AttachmentPresentation(path: path)
         } else if PathPolicy.isVisible(path) {
-            router.open(.note(path))
+            if let anchor, !anchor.isEmpty {
+                if let current = model.path, sameBytes(current, path) {
+                    jumpToAnchor(anchor)
+                } else {
+                    app.stageHeadingJump(anchor, for: path)
+                    router.open(.note(path))
+                }
+            } else {
+                router.open(.note(path))
+            }
         }
+    }
+
+    /// Scrolls this editor to an Obsidian heading or best-effort block anchor, case- and punctuation-insensitively.
+    private func jumpToAnchor(_ anchor: String) {
+        guard let range = HeadingNavigation.targetRange(for: anchor, in: model.body) else { return }
+        bridge.scrollToRange?(range, true)
+    }
+
+    /// Runs an anchor jump staged while the destination note was still opening. The editor bridge appears in the
+    /// representable's setup rather than in `model.load()`, so wait for that actual capability instead of a fixed delay.
+    private func performPendingHeadingJump() async {
+        guard let path = model.path, app.pendingHeadingJump(for: path) != nil else { return }
+        for _ in 0..<20 where bridge.scrollToRange == nil {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            if Task.isCancelled { return }
+        }
+        guard bridge.scrollToRange != nil, let anchor = app.consumeHeadingJump(for: path) else { return }
+        await Task.yield()
+        jumpToAnchor(anchor)
     }
 
     /// A failed save stays in words as well: it asks the user to do something.
@@ -1026,7 +1097,8 @@ struct NoteScreen: View {
                     let currentFolder: String? = {
                         guard let path = model.path else { return model.newNoteFolder }
                         let f = SearchIndex.folder(of: path)
-                        if f.isEmpty || PathPolicy.isInbox(f) { return nil }
+                        if f.isEmpty { return "" }
+                        if PathPolicy.isInbox(f) { return nil }
                         return f
                     }()
                     router.open(.compose(folder: currentFolder, id: UUID()))

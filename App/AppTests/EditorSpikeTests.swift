@@ -355,7 +355,7 @@ final class EditorSpikeTests: XCTestCase {
         XCTAssertTrue(screen.contains(".ignoresSafeArea(.keyboard, edges: .bottom)"), "the iPhone note still runs under its bar")
         let folders = try String(contentsOf: sources.appendingPathComponent("FoldersView.swift"), encoding: .utf8)
         XCTAssertFalse(folders.contains("route: .allNotes"), "home has no All Notes row on either platform")
-        XCTAssertFalse(folders.contains("route: .rootNotes"), "home has no loose-root Notes row on either platform")
+        XCTAssertTrue(folders.contains("route: .rootNotes"), "home keeps vault-root notes reachable when they exist")
         XCTAssertTrue(folders.contains("home.foldersSection.toggle"), "the Mac sidebar keeps the ungrouped Folders section collapsible")
         XCTAssertTrue(folders.contains("homeSectionExpansionBinding"), "iPhone home sections collapse")
         XCTAssertTrue(folders.contains("SectionHeaderInteractionBridge"), "iOS 27 section headers use the UIKit interaction bridge")

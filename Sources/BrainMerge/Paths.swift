@@ -31,7 +31,12 @@ public func checkPortablePath(_ path: String) -> PathBlock? {
     if !isASCII(path) && path.unicodeScalars.contains(where: { $0.properties.isDefaultIgnorableCodePoint }) { return .invisibleChar }
     let segs = splitKeepingEmpty(path, on: 0x2F)
     if segs.contains(where: { $0.isEmpty || exactEqual($0, ".") || exactEqual($0, "..") }) { return .badSegment }
-    if segs.contains(where: { $0.utf8.first == 0x2E }) { return .dotSegment }
+    // `<folder>/.gitkeep` is the one dotfile the vault carries: Git itself cannot represent the empty
+    // folders users deliberately make in Obsidian. The exception is only the final segment; dot folders
+    // such as `.obsidian` stay outside the syncable document set even when they contain a `.gitkeep`.
+    let lastIsGitKeep = segs.count > 1 && exactEqual(segs.last ?? "", ".gitkeep")
+    if segs.dropLast().contains(where: { $0.utf8.first == 0x2E }) { return .dotSegment }
+    if !lastIsGitKeep, segs.last?.utf8.first == 0x2E { return .dotSegment }
     if segs.dropLast().contains(where: { seg in
         let f = foldKey(seg)
         return exactEqual(f, "private") || exactEqual(f, "_capture")
@@ -48,7 +53,8 @@ public func checkPath(_ path: String, content: String? = nil) -> PathBlock? {
         let n = b.count
         return n >= 3 && b[n - 3] == 0x2E && b[n - 2] == 0x6D && b[n - 1] == 0x64
     }
-    if !isMarkdown { return .notMd }
+    let isGitKeep = path.utf8.split(separator: 0x2F).last.map { exactEqual(String(decoding: $0, as: UTF8.self), ".gitkeep") } ?? false
+    if !isMarkdown, !isGitKeep { return .notMd }
     // `Buffer.byteLength(content, "utf8")`
     if let content, content.utf8.count > maxNoteBytes { return .tooLarge }
     return nil

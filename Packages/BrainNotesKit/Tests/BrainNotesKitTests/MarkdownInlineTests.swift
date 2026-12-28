@@ -23,6 +23,10 @@ import Testing
             case let .wikiLink(target): name = "wiki(\(target))"
             case let .link(url): name = "link(\(url))"
             case .bareURL: name = "url"
+            case let .tag(tag): name = "tag(\(tag))"
+            case let .math(display): name = display ? "displaymath" : "math"
+            case let .footnoteReference(id): name = "footnote(\(id))"
+            case let .footnoteDefinition(id): name = "footnotedef(\(id))"
             }
             return "\(name):\(ns.substring(with: span.content))"
         }

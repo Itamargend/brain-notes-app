@@ -83,7 +83,7 @@ public final class SearchIndex: @unchecked Sendable {
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS notes(
                   path TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT NOT NULL,
-                  modified REAL, created REAL, snippet TEXT NOT NULL DEFAULT '', is_conflict INTEGER NOT NULL DEFAULT 0,
+                  modified REAL, created REAL, snippet TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', is_conflict INTEGER NOT NULL DEFAULT 0,
                   is_pinned INTEGER NOT NULL DEFAULT 0, is_hidden INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS notes_folder ON notes(folder);
                 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
@@ -100,6 +100,9 @@ public final class SearchIndex: @unchecked Sendable {
             if !existingCols.contains("created") {
                 try db.execute(sql: "ALTER TABLE notes ADD COLUMN created REAL")
             }
+            if !existingCols.contains("tags") {
+                try db.execute(sql: "ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+            }
             // Schema 2/3/4 keys each full-text row by its note's rowid: FTS5 finds a row only by rowid or MATCH, and a
             // `WHERE path = ?` read the stored text of every note. An index from before is emptied and loses its
             // stamp, so the store rebuilds it from the files (`NoteStore.repairIndexIfNeeded`).
@@ -113,7 +116,7 @@ public final class SearchIndex: @unchecked Sendable {
         }
     }
 
-    static let schemaVersion = "6"
+    static let schemaVersion = "7"
 
     // MARK: derive
 
@@ -132,13 +135,14 @@ public final class SearchIndex: @unchecked Sendable {
         let title = NoteText.title(of: text, path: path)
         let body = NoteText.searchableBody(of: text, title: title)
         let createdStamp = (created ?? modified)?.timeIntervalSince1970
+        let tags = Self.storedTags(MarkdownTags.all(in: text))
         try db.execute(sql: """
-            INSERT INTO notes(path, title, folder, modified, created, snippet, is_conflict, is_pinned, is_hidden) VALUES(?,?,?,?,?,?,?,?,?)
+            INSERT INTO notes(path, title, folder, modified, created, snippet, tags, is_conflict, is_pinned, is_hidden) VALUES(?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET title=excluded.title, folder=excluded.folder, modified=excluded.modified,
               created=COALESCE(notes.created, excluded.created, excluded.modified),
-              snippet=excluded.snippet, is_conflict=excluded.is_conflict, is_pinned=excluded.is_pinned, is_hidden=excluded.is_hidden
+              snippet=excluded.snippet, tags=excluded.tags, is_conflict=excluded.is_conflict, is_pinned=excluded.is_pinned, is_hidden=excluded.is_hidden
             """, arguments: [path, title, folder(of: path), modified?.timeIntervalSince1970, createdStamp,
-                             NoteText.snippet(of: text, title: title), NoteText.isConflictCopy(text), NoteText.isPinned(text), NoteText.isHidden(text)])
+                             NoteText.snippet(of: text, title: title), tags, NoteText.isConflictCopy(text), NoteText.isPinned(text), NoteText.isHidden(text)])
         // The upsert keeps the row's rowid, and the full-text row shares it.
         guard let rowid = try noteRowid(db, path: path) else { return }
         try db.execute(sql: "DELETE FROM fts WHERE rowid = ?", arguments: [rowid])
@@ -317,23 +321,73 @@ public final class SearchIndex: @unchecked Sendable {
         return tokens.map { "\"\($0)\"*" }.joined(separator: " ")
     }
 
-    /// Prefix-matching full text search over title + body, Hebrew and English.
+    /// Prefix-matching full text search over title + body, Hebrew and English. `#tag` tokens are exact tag filters
+    /// ANDed with the remaining FTS query; a query of only tags lists matching notes without full-text matching.
     public func search(_ query: String, limit: Int = 50) async -> [SearchHit] {
-        guard let match = Self.matchExpression(query) else { return [] }
-        // FTS rows share their note's rowid, so hidden notes drop out without touching the match itself.
-        let hiddenFilter = includeHidden ? "" : "AND rowid NOT IN (SELECT rowid FROM notes WHERE is_hidden = 1)"
+        let parsed = MarkdownTags.parseSearchQuery(query)
+        guard !parsed.tags.isEmpty else {
+            guard let match = Self.matchExpression(parsed.text) else { return [] }
+            // FTS rows share their note's rowid, so hidden notes drop out without touching the match itself.
+            let hiddenFilter = includeHidden ? "" : "AND rowid NOT IN (SELECT rowid FROM notes WHERE is_hidden = 1)"
+            return (try? await queue.read { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT path, highlight(fts, 1, char(57344), char(57345)) AS t,
+                           snippet(fts, 2, char(57344), char(57345), '…', 16) AS s
+                    FROM fts WHERE fts MATCH ? \(hiddenFilter) ORDER BY rank LIMIT ?
+                    """, arguments: [match, limit]).compactMap { r -> SearchHit? in
+                    guard let path = r["path"] as String?, !path.isEmpty else { return nil }
+                    let title = (r["t"] as String?) ?? ""
+                    let snippet = ((r["s"] as String?) ?? "").replacingOccurrences(of: "\n", with: " ")
+                    return SearchHit(path: path, title: title, snippet: snippet)
+                }
+            }) ?? []
+        }
+
+        let showHidden = includeHidden
         return (try? await queue.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT path, highlight(fts, 1, char(57344), char(57345)) AS t,
+            let tagWhere = parsed.tags.map { _ in "instr(notes.tags, ',' || ? || ',') > 0" }.joined(separator: " AND ")
+            let hiddenWhere = showHidden ? "" : " AND notes.is_hidden = 0"
+            var arguments: [DatabaseValueConvertible] = parsed.tags.map { $0 as DatabaseValueConvertible }
+            if parsed.text.isEmpty {
+                let sql = """
+                    SELECT path, title, snippet FROM notes
+                    WHERE \(tagWhere)\(hiddenWhere)
+                    ORDER BY modified IS NULL, modified DESC, title COLLATE NOCASE LIMIT ?
+                    """
+                arguments.append(limit)
+                return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).compactMap { r -> SearchHit? in
+                    guard let path = r["path"] as String?, !path.isEmpty else { return nil }
+                    let title = (r["title"] as String?) ?? ""
+                    let snippet = ((r["snippet"] as String?) ?? "").replacingOccurrences(of: "\n", with: " ")
+                    return SearchHit(path: path, title: title, snippet: snippet)
+                }
+            }
+            guard let match = Self.matchExpression(parsed.text) else { return [] }
+            let sql = """
+                SELECT notes.path AS path,
+                       highlight(fts, 1, char(57344), char(57345)) AS t,
                        snippet(fts, 2, char(57344), char(57345), '…', 16) AS s
-                FROM fts WHERE fts MATCH ? \(hiddenFilter) ORDER BY rank LIMIT ?
-                """, arguments: [match, limit]).compactMap { r -> SearchHit? in
+                FROM fts JOIN notes ON notes.rowid = fts.rowid
+                WHERE fts MATCH ? AND \(tagWhere)\(hiddenWhere)
+                ORDER BY rank LIMIT ?
+                """
+            var ftsArguments: [DatabaseValueConvertible] = [match]
+            ftsArguments.append(contentsOf: arguments)
+            ftsArguments.append(limit)
+            return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(ftsArguments)).compactMap { r -> SearchHit? in
                 guard let path = r["path"] as String?, !path.isEmpty else { return nil }
                 let title = (r["t"] as String?) ?? ""
                 let snippet = ((r["s"] as String?) ?? "").replacingOccurrences(of: "\n", with: " ")
                 return SearchHit(path: path, title: title, snippet: snippet)
             }
         }) ?? []
+    }
+
+    /// Comma-wrapped storage makes exact SQL `instr` matching possible without a tokenizer or JSON dependency:
+    /// `,project/inkwell,ios,` contains `,ios,` but not merely the prefix `,io,`.
+    static func storedTags(_ tags: [String]) -> String {
+        guard !tags.isEmpty else { return "" }
+        return "," + tags.joined(separator: ",") + ","
     }
 
     public func close() throws { try queue.close() }

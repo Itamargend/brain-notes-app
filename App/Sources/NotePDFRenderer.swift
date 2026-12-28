@@ -142,6 +142,9 @@ enum NotePDFExporter {
           th { background: #F2F2F7; font-weight: 600; }
           a { color: #0066CC; text-decoration: underline; }
           mark { padding: 0 2pt; border-radius: 2pt; }
+          .tag { color: #0057B8; background: #EAF1FB; padding: 0 2pt; border-radius: 3pt; }
+          .math { font-family: "Times New Roman", STIXGeneral, serif; color: #0057B8; }
+          sup { font-size: 8pt; color: #0057B8; }
         </style>
         </head>
         <body>
@@ -306,6 +309,14 @@ enum NotePDFExporter {
                 } else {
                     out += escapeHTML(content)
                 }
+            case .tag:
+                out += "<span class=\"tag\">\(escapeHTML(content))</span>"
+            case .math:
+                out += "<span class=\"math\">\(escapeHTML(content))</span>"
+            case .footnoteReference:
+                out += "<sup class=\"footnote-ref\">\(escapeHTML(content))</sup>"
+            case .footnoteDefinition:
+                out += "<sup class=\"footnote-def\">\(escapeHTML(content))</sup>:"
             }
             cursor = NSMaxRange(span.whole)
         }
@@ -633,6 +644,7 @@ enum NotePDFExporter {
                 out.append(NSAttributedString(string: ns.substring(with: NSRange(location: cursor, length: span.whole.location - cursor)), attributes: baseAttrs))
             }
             let content = NSMaxRange(span.content) <= ns.length ? ns.substring(with: span.content) : ""
+            var visibleContent = content
             var attrs = baseAttrs
             switch span.kind {
             case .bold:
@@ -662,8 +674,23 @@ enum NotePDFExporter {
                 if let safe = PathPolicy.safeExternalURL(content) {
                     attrs[.link] = safe
                 }
+            case .tag:
+                attrs[.foregroundColor] = NSColor(red: 0.0, green: 0.34, blue: 0.72, alpha: 1)
+                attrs[.backgroundColor] = NSColor(red: 0.90, green: 0.94, blue: 1.0, alpha: 1)
+            case .math:
+                attrs[.font] = NSFont(name: "Times New Roman", size: baseFont.pointSize) ?? baseFont
+                attrs[.foregroundColor] = NSColor(red: 0.0, green: 0.34, blue: 0.72, alpha: 1)
+            case .footnoteReference:
+                attrs[.font] = NSFont.systemFont(ofSize: max(8.0, baseFont.pointSize * 0.72), weight: .regular)
+                attrs[.foregroundColor] = NSColor(red: 0.0, green: 0.34, blue: 0.72, alpha: 1)
+                attrs[.baselineOffset] = NSNumber(value: Double(baseFont.pointSize * 0.34))
+            case .footnoteDefinition:
+                attrs[.font] = NSFont.systemFont(ofSize: max(8.0, baseFont.pointSize * 0.72), weight: .regular)
+                attrs[.foregroundColor] = NSColor(red: 0.0, green: 0.34, blue: 0.72, alpha: 1)
+                attrs[.baselineOffset] = NSNumber(value: Double(baseFont.pointSize * 0.30))
+                visibleContent = content + ":"
             }
-            out.append(NSAttributedString(string: content, attributes: attrs))
+            out.append(NSAttributedString(string: visibleContent, attributes: attrs))
             cursor = NSMaxRange(span.whole)
         }
         if cursor < ns.length {

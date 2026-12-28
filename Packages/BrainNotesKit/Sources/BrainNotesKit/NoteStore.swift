@@ -595,7 +595,7 @@ public final class NoteStore: @unchecked Sendable {
         }
     }
 
-    /// Removes an empty folder (and any `_folder.md` placeholder files inside it) from disk and the journal.
+    /// Removes an empty folder (and any `.gitkeep` or legacy `_folder.md` placeholder files inside it) from disk and the journal.
     /// Refuses if ANY non-placeholder tracked file (visible or held-back) exists inside.
     /// Returns the placeholder paths that were deleted (so Undo can restore them if needed).
     @discardableResult
@@ -735,8 +735,8 @@ public final class NoteStore: @unchecked Sendable {
     }
 
     /// A new folder inside `parent` (empty for the top level). It is on disk at once and shows in the lists. It reaches
-    /// GitHub with its first note: git has no empty folders, and the sync rules take only `.md` files, so a `.gitkeep`
-    /// would never leave this device (`checkPath`). Nothing is queued until then.
+    /// GitHub only once the caller asks for a synced placeholder or a note lands inside it. The plain local form stays
+    /// device-local; `.gitkeep` is the syncable placeholder used by the Obsidian-compatible folder flow.
     @discardableResult
     public func createFolder(named typed: String, in parent: String) throws -> String {
         guard let name = PathPolicy.folderName(fromTyped: typed) else { throw FolderProblem.noName }
@@ -756,7 +756,7 @@ public final class NoteStore: @unchecked Sendable {
         return path
     }
 
-    /// Creates a folder on disk and queues `<folder>/_folder.md` so the folder syncs immediately to GitHub
+    /// Creates a folder on disk and queues `<folder>/.gitkeep` so the folder syncs immediately to GitHub
     /// even before any note is added inside it.
     @discardableResult
     public func createSyncedFolder(named typed: String, in parent: String) throws -> String {
@@ -768,7 +768,7 @@ public final class NoteStore: @unchecked Sendable {
         return folder
     }
 
-    /// Queues `<folder>/_folder.md` for any visible local empty folder on disk that has no active tracked file yet
+    /// Queues `<folder>/.gitkeep` for any visible local empty folder on disk that has no active tracked file yet
     /// (such as empty folders or subfolders created offline or before Build 14).
     @discardableResult
     public func ensureEmptyFoldersHavePlaceholders() throws -> [String] {
@@ -790,16 +790,17 @@ public final class NoteStore: @unchecked Sendable {
         return added
     }
 
-    /// Folder paths backed by a local `_folder.md` placeholder that is not pending deletion.
+    /// Folder paths backed by a local `.gitkeep` or legacy `_folder.md` placeholder that is not pending deletion.
+    /// Placeholder files themselves are deliberately not `PathPolicy.isVisible`, so this must classify the syncable
+    /// active paths before applying note-list visibility.
     public func activePlaceholderFolders() -> [String] {
         let activePaths = (try? journal.queue.read { db -> [String] in
             try Journal.activeFileRows(db).filter(\.local).map(\.path)
         }) ?? []
-        let visible = activePaths.filter(PathPolicy.isVisible)
-        return FolderPlaceholder.listing(visible).folders
+        return FolderPlaceholder.listing(activePaths.filter(PathPolicy.isSyncable)).folders
     }
 
-    /// Ensures `folder` keeps a `<folder>/_folder.md` placeholder when its last visible note is moved or deleted
+    /// Ensures `folder` keeps a `<folder>/.gitkeep` placeholder when its last visible note is moved or deleted
     /// so folders only disappear when the user explicitly deletes the folder itself.
     public func preserveFolderIfEmpty(_ folder: String) {
         let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

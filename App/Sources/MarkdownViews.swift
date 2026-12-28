@@ -266,7 +266,7 @@ struct MarkdownTextView: UIViewRepresentable {
     var onZoomChange: ((CGFloat) -> Void)? = nil
     var initialCollapsedHeadings: Set<String> = []
     var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
-    var autoSortCheckedTasks: Bool = true
+    var autoSortCheckedTasks: Bool = false
     /// The note's date line. It is the content's own first row, scrolling away with it — the way Apple Notes has it —
     /// never a fixture of the bar. A tap opens Note Info.
     var timestamp: String? = nil
@@ -388,6 +388,7 @@ struct MarkdownTextView: UIViewRepresentable {
         view.undoManager?.removeAllActions()
         view.selectedRange = NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0)
         context.coordinator.attachments?.externalContentChanged()
+        context.coordinator.noteEmbeds?.externalContentChanged()
         context.coordinator.reloaded(view)
         context.coordinator.syncBridge(for: view)
         view.setContentOffset(offset, animated: false)
@@ -398,29 +399,33 @@ struct MarkdownTextView: UIViewRepresentable {
         var onEdit: (String) -> Void
         var onZoomChange: ((CGFloat) -> Void)?
         var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
-        var autoSortCheckedTasks: Bool = true
+        var autoSortCheckedTasks: Bool = false
         weak var bridge: EditorBridge?
         var revision = 0
         private(set) var preview: LivePreview?
         private(set) var tables: TableOverlay?
         private(set) var attachments: AttachmentOverlay?
+        private(set) var noteEmbeds: NoteEmbedOverlay?
         var noteStore: NoteStore? {
             didSet {
                 guard noteStore !== oldValue else { return }
                 attachments?.store = noteStore
                 attachments?.externalContentChanged()
+                noteEmbeds?.store = noteStore
             }
         }
         var notePath: String? {
             didSet {
                 guard notePath != oldValue else { return }
                 attachments?.sourceNotePath = notePath
+                noteEmbeds?.sourceNotePath = notePath
             }
         }
         var attachmentRevision = 0 {
             didSet {
                 guard attachmentRevision != oldValue else { return }
                 attachments?.externalContentChanged()
+                noteEmbeds?.externalContentChanged()
             }
         }
         var onOpenAttachment: ((String) -> Void)? {
@@ -438,7 +443,7 @@ struct MarkdownTextView: UIViewRepresentable {
         private var applyingEdit = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = true) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = false) {
             self.onEdit = onEdit
             self.bridge = bridge
             self.onZoomChange = onZoomChange
@@ -583,6 +588,7 @@ struct MarkdownTextView: UIViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.fontsChanged()
             attachments?.fontsChanged()
+            noteEmbeds?.fontsChanged()
         }
 
         func setZoomScale(_ scale: CGFloat, in view: UITextView) {
@@ -593,6 +599,7 @@ struct MarkdownTextView: UIViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.fontsChanged()
             attachments?.fontsChanged()
+            noteEmbeds?.fontsChanged()
         }
 
         func applyInteractiveZoom(_ scale: CGFloat, in view: UITextView) {
@@ -610,6 +617,7 @@ struct MarkdownTextView: UIViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange.location)
             tables?.tablesReloaded(from: focus)
             attachments?.attachmentsChanged()
+            noteEmbeds?.noteEmbedsChanged()
             settleSelection(of: view)
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
@@ -637,6 +645,14 @@ struct MarkdownTextView: UIViewRepresentable {
                 openAttachment: { [weak self] path in self?.onOpenAttachment?(path) }
             )
             self.attachments = attachmentOverlay
+            let noteEmbedOverlay = NoteEmbedOverlay(
+                textView: view,
+                preview: preview,
+                store: noteStore,
+                sourceNotePath: notePath,
+                openNote: { [weak self] path in self?.bridge?.onOpenNotePath?(path) }
+            )
+            self.noteEmbeds = noteEmbedOverlay
             preview.editWentUnannounced = { [weak self, weak view] in
                 guard let self, let view, view.markedTextRange == nil else { return }
                 self.textViewDidChange(view)
@@ -645,6 +661,7 @@ struct MarkdownTextView: UIViewRepresentable {
             preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange)
             tables.tablesChanged()
             attachmentOverlay.attachmentsChanged()
+            noteEmbedOverlay.noteEmbedsChanged()
             settleSelection(of: view)
             voiceOverObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main) { [weak self, weak preview, weak view] _ in
                 MainActor.assumeIsolated {
@@ -652,8 +669,10 @@ struct MarkdownTextView: UIViewRepresentable {
                     if let self, let view {
                         if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
                         if preview?.takeAttachmentsChange() == true { self.attachments?.attachmentsChanged() }
+                        if preview?.takeNoteEmbedsChange() == true { self.noteEmbeds?.noteEmbedsChanged() }
                         self.tables?.layoutGrids()
                         self.attachments?.layoutAttachments()
+                        self.noteEmbeds?.layoutNoteEmbeds()
                         self.syncBridge(for: view)
                     }
                 }
@@ -720,6 +739,12 @@ struct MarkdownTextView: UIViewRepresentable {
             bridge.removeLink = { [weak self, weak view] range in
                 guard let self, let view else { return }
                 self.performRemoveLink(range: range, in: view)
+            }
+            bridge.scrollToRange = { [weak view] range, placeCaret in
+                guard let view else { return }
+                let safe = NSRange(location: min(range.location, ((view.text ?? "") as NSString).length), length: 0)
+                if placeCaret { view.selectedRange = safe }
+                view.scrollRangeToVisible(safe)
             }
             bridge.insertAttachment = { [weak self, weak view] path in
                 guard let self, let view else { return }
@@ -1028,11 +1053,36 @@ struct MarkdownTextView: UIViewRepresentable {
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (textView as? EditorTextView)?.gridsNeedLayout()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: textView)
+            return true
+        }
+
+        /// A tap on a callout's disclosure chevron: folds its body visually without touching the source marker.
+        @discardableResult
+        func toggleCalloutFold(paragraphAt location: Int, in textView: UITextView) -> Bool {
+            guard textView.markedTextRange == nil, let preview else { return false }
+            let result = preview.toggleCalloutFold(at: location, currentSelection: textView.selectedRange)
+            guard result.toggled else { return false }
+            if let adjusted = result.adjustedSelection {
+                applyingEdit = true
+                textView.selectedRange = adjusted
+                applyingEdit = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
+            tables?.layoutGrids()
+            attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
+            (textView as? EditorTextView)?.gridsNeedLayout()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             syncBridge(for: textView)
             return true
         }
@@ -1041,8 +1091,10 @@ struct MarkdownTextView: UIViewRepresentable {
             guard textView.markedTextRange == nil, let preview, preview.expandAllHeadings() else { return }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (textView as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: textView)
@@ -1062,8 +1114,10 @@ struct MarkdownTextView: UIViewRepresentable {
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (textView as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: textView)
@@ -1102,7 +1156,9 @@ struct MarkdownTextView: UIViewRepresentable {
             textView.typingAttributes = preview.typingAttributes(at: textView.selectedRange.location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             if preview.context.collapsedHeadings != beforeCollapsed {
                 onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             }
@@ -1228,6 +1284,17 @@ final class EditorTextView: UITextView {
         return target
     }()
 
+    private(set) lazy var calloutFoldTarget: TaskBoxTarget = {
+        let target = TaskBoxTarget(frame: .zero)
+        target.isAccessibilityElement = false
+        target.addAction(UIAction { [weak self, weak target] _ in
+            guard let self, let target else { return }
+            self.coordinator?.toggleCalloutFold(paragraphAt: target.paragraph, in: self)
+        }, for: .touchUpInside)
+        addSubview(target)
+        return target
+    }()
+
     /// The paragraph whose checkbox is under a point of this view.
     func taskParagraph(at point: CGPoint) -> Int? {
         coordinator?.preview?.taskParagraph(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
@@ -1238,8 +1305,17 @@ final class EditorTextView: UITextView {
         coordinator?.preview?.headingDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
     }
 
+    /// The foldable callout paragraph whose trailing disclosure chevron is under a point of this view.
+    func calloutDisclosure(at point: CGPoint) -> Int? {
+        coordinator?.preview?.calloutDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
+    }
+
     func linkMatch(at point: CGPoint) -> MarkdownEdits.LinkMatch? {
         coordinator?.preview?.linkMatch(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
+    }
+
+    func inlineTapMatch(at point: CGPoint) -> MarkdownEdits.InlineTap? {
+        coordinator?.preview?.inlineTapMatch(atContainerPoint: CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top))
     }
 
     @MainActor
@@ -1253,16 +1329,16 @@ final class EditorTextView: UITextView {
                 return true
             }
             let point = touch.location(in: owner)
-            if owner.taskParagraph(at: point) != nil || owner.headingDisclosure(at: point) != nil { return false }
+            if owner.taskParagraph(at: point) != nil || owner.headingDisclosure(at: point) != nil || owner.calloutDisclosure(at: point) != nil { return false }
             if let tables = owner.coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) {
                 return false
             }
             if gestureRecognizer === owner.linkTapRecognizer {
-                return owner.linkMatch(at: point) != nil
+                return owner.inlineTapMatch(at: point) != nil || owner.linkMatch(at: point) != nil
             }
             if gestureRecognizer === owner.focusTapRecognizer {
                 guard !owner.isFirstResponder, owner.coordinator?.tables?.hasFocus != true else { return false }
-                return owner.linkMatch(at: point) == nil
+                return owner.inlineTapMatch(at: point) == nil && owner.linkMatch(at: point) == nil
             }
             return true
         }
@@ -1334,8 +1410,13 @@ final class EditorTextView: UITextView {
     }
 
     @objc private func handleLinkTap(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended,
-              let match = linkMatch(at: recognizer.location(in: self)) else { return }
+        guard recognizer.state == .ended else { return }
+        let point = recognizer.location(in: self)
+        if let tap = inlineTapMatch(at: point) {
+            coordinator?.bridge?.onOpenInlineTap?(tap)
+            return
+        }
+        guard let match = linkMatch(at: point) else { return }
         coordinator?.bridge?.onOpenLinkDestination?(match)
     }
 
@@ -1344,7 +1425,7 @@ final class EditorTextView: UITextView {
               !isFirstResponder,
               coordinator?.tables?.hasFocus != true else { return }
         let point = recognizer.location(in: self)
-        if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil || linkMatch(at: point) != nil { return }
+        if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil || calloutDisclosure(at: point) != nil || inlineTapMatch(at: point) != nil || linkMatch(at: point) != nil { return }
         if let tables = coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) { return }
         let docLength = (text as NSString?)?.length ?? 0
         if let pos = closestPosition(to: point) {
@@ -1365,6 +1446,7 @@ final class EditorTextView: UITextView {
         super.layoutSubviews()
         coordinator?.tables?.layoutGrids()
         coordinator?.attachments?.layoutAttachments()
+        coordinator?.noteEmbeds?.layoutNoteEmbeds()
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -1407,26 +1489,31 @@ final class EditorTextView: UITextView {
                 foldTarget.frame = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
                 return foldTarget
             }
+            if let paragraph = calloutDisclosure(at: point) {
+                calloutFoldTarget.paragraph = paragraph
+                calloutFoldTarget.frame = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+                return calloutFoldTarget
+            }
         }
         return super.hitTest(point, with: event)
     }
 
     /// A drag that starts on a checkbox or heading chevron is still a scroll.
     override func touchesShouldCancel(in view: UIView) -> Bool {
-        (view === boxTarget || view === foldTarget) ? true : super.touchesShouldCancel(in: view)
+        (view === boxTarget || view === foldTarget || view === calloutFoldTarget) ? true : super.touchesShouldCancel(in: view)
     }
 
     /// The text view's own tap recognizers too, in case the rule above doesn't reach them: a tap on a checkbox or chevron places no caret.
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         let point = recognizer.location(in: self)
         if recognizer === linkTapRecognizer {
-            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil { return false }
+            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil || calloutDisclosure(at: point) != nil { return false }
             if let tables = coordinator?.tables, tables.grids.contains(where: { !$0.isHidden && $0.frame.contains(point) }) { return false }
-            return linkMatch(at: point) != nil
+            return inlineTapMatch(at: point) != nil || linkMatch(at: point) != nil
         }
         if let tap = recognizer as? UITapGestureRecognizer {
-            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil { return false }
-            if tap.numberOfTapsRequired == 1, linkMatch(at: point) != nil { return false }
+            if taskParagraph(at: point) != nil || headingDisclosure(at: point) != nil || calloutDisclosure(at: point) != nil { return false }
+            if tap.numberOfTapsRequired == 1, inlineTapMatch(at: point) != nil || linkMatch(at: point) != nil { return false }
         }
         // A press on a grid is the grid's: it places no caret in the hidden text. A drag or pinch still scrolls/zooms the note.
         if recognizer !== panGestureRecognizer, recognizer !== pinchZoomRecognizer, let tables = coordinator?.tables {
@@ -1517,7 +1604,7 @@ struct MarkdownTextView: NSViewRepresentable {
     var onZoomChange: ((CGFloat) -> Void)? = nil
     var initialCollapsedHeadings: Set<String> = []
     var onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil
-    var autoSortCheckedTasks: Bool = true
+    var autoSortCheckedTasks: Bool = false
     /// Unused on Mac: the date line there is a fixed row above the editor (`NoteScreen.noteTimestampHeader`).
     var timestamp: String? = nil
     var onTimestampTap: (() -> Void)? = nil
@@ -1605,6 +1692,7 @@ struct MarkdownTextView: NSViewRepresentable {
         context.coordinator.undoManager.removeAllActions()
         view.setSelectedRange(NSRange(location: MarkdownEdits.caret(at: selection.location, in: text), length: 0))
         context.coordinator.attachments?.externalContentChanged()
+        context.coordinator.noteEmbeds?.externalContentChanged()
         context.coordinator.reloaded(view)
         context.coordinator.syncBridge(for: view)
     }
@@ -1614,7 +1702,7 @@ struct MarkdownTextView: NSViewRepresentable {
         var onEdit: (String) -> Void
         var onZoomChange: ((CGFloat) -> Void)?
         var onCollapsedHeadingsChange: ((Set<String>) -> Void)?
-        var autoSortCheckedTasks: Bool = true
+        var autoSortCheckedTasks: Bool = false
         weak var bridge: EditorBridge?
         var revision = 0
         /// Dedicated per-note undo stack so switching notes never leaks or corrupts undo history across notes.
@@ -1622,23 +1710,27 @@ struct MarkdownTextView: NSViewRepresentable {
         private(set) var preview: LivePreview?
         private(set) var tables: TableOverlay?
         private(set) var attachments: AttachmentOverlay?
+        private(set) var noteEmbeds: NoteEmbedOverlay?
         var noteStore: NoteStore? {
             didSet {
                 guard noteStore !== oldValue else { return }
                 attachments?.store = noteStore
                 attachments?.externalContentChanged()
+                noteEmbeds?.store = noteStore
             }
         }
         var notePath: String? {
             didSet {
                 guard notePath != oldValue else { return }
                 attachments?.sourceNotePath = notePath
+                noteEmbeds?.sourceNotePath = notePath
             }
         }
         var attachmentRevision = 0 {
             didSet {
                 guard attachmentRevision != oldValue else { return }
                 attachments?.externalContentChanged()
+                noteEmbeds?.externalContentChanged()
             }
         }
         var onOpenAttachment: ((String) -> Void)? {
@@ -1649,7 +1741,7 @@ struct MarkdownTextView: NSViewRepresentable {
         private var isApplying = false
         private var checkboxSortTask: Task<Void, Never>?
 
-        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = true) {
+        init(onEdit: @escaping (String) -> Void, bridge: EditorBridge? = nil, onZoomChange: ((CGFloat) -> Void)? = nil, onCollapsedHeadingsChange: ((Set<String>) -> Void)? = nil, autoSortCheckedTasks: Bool = false) {
             self.onEdit = onEdit
             self.bridge = bridge
             self.onZoomChange = onZoomChange
@@ -1676,6 +1768,7 @@ struct MarkdownTextView: NSViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             tables?.tablesReloaded(from: focus)
             attachments?.attachmentsChanged()
+            noteEmbeds?.noteEmbedsChanged()
             settleSelection(of: view)
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
         }
@@ -1693,6 +1786,7 @@ struct MarkdownTextView: NSViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             tables?.fontsChanged()
             attachments?.fontsChanged()
+            noteEmbeds?.fontsChanged()
         }
 
         func applyInteractiveZoom(_ scale: CGFloat, in view: NSTextView) {
@@ -1723,6 +1817,14 @@ struct MarkdownTextView: NSViewRepresentable {
                 openAttachment: { [weak self] path in self?.onOpenAttachment?(path) }
             )
             self.attachments = attachmentOverlay
+            let noteEmbedOverlay = NoteEmbedOverlay(
+                textView: view,
+                preview: preview,
+                store: noteStore,
+                sourceNotePath: notePath,
+                openNote: { [weak self] path in self?.bridge?.onOpenNotePath?(path) }
+            )
+            self.noteEmbeds = noteEmbedOverlay
             preview.editWentUnannounced = { [weak self, weak view] in
                 guard let self, let view, !view.hasMarkedText() else { return }
                 self.textChanged(in: view)
@@ -1731,6 +1833,7 @@ struct MarkdownTextView: NSViewRepresentable {
             preview.restoreCollapsedHeadingKeys(initialCollapsedHeadings, avoiding: view.selectedRange())
             tables.tablesChanged()
             attachmentOverlay.attachmentsChanged()
+            noteEmbedOverlay.noteEmbedsChanged()
             settleSelection(of: view)
             voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self, weak preview, weak view] workspace, _ in
                 let enabled = workspace.isVoiceOverEnabled
@@ -1739,8 +1842,10 @@ struct MarkdownTextView: NSViewRepresentable {
                     if let self, let view {
                         if preview?.takeTablesChange() == true { self.tables?.tablesChanged() }
                         if preview?.takeAttachmentsChange() == true { self.attachments?.attachmentsChanged() }
+                        if preview?.takeNoteEmbedsChange() == true { self.noteEmbeds?.noteEmbedsChanged() }
                         self.tables?.layoutGrids()
                         self.attachments?.layoutAttachments()
+                        self.noteEmbeds?.layoutNoteEmbeds()
                         self.syncBridge(for: view)
                     }
                 }
@@ -1788,6 +1893,12 @@ struct MarkdownTextView: NSViewRepresentable {
             bridge.removeLink = { [weak self, weak view] range in
                 guard let self, let view else { return }
                 self.performRemoveLink(range: range, in: view)
+            }
+            bridge.scrollToRange = { [weak view] range, placeCaret in
+                guard let view else { return }
+                let safe = NSRange(location: min(range.location, (view.string as NSString).length), length: 0)
+                if placeCaret { view.setSelectedRange(safe) }
+                view.scrollRangeToVisible(safe)
             }
             bridge.insertAttachment = { [weak self, weak view] path in
                 guard let self, let view else { return }
@@ -2040,10 +2151,34 @@ struct MarkdownTextView: NSViewRepresentable {
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
+            syncBridge(for: view)
+            return true
+        }
+
+        /// A click on a callout's disclosure chevron: folds its body visually without touching the source marker.
+        @discardableResult
+        func toggleCalloutFold(paragraphAt location: Int, in view: NSTextView) -> Bool {
+            guard !view.hasMarkedText(), let preview else { return false }
+            let result = preview.toggleCalloutFold(at: location, currentSelection: view.selectedRange())
+            guard result.toggled else { return false }
+            if let adjusted = result.adjustedSelection {
+                isApplying = true
+                view.setSelectedRange(adjusted)
+                isApplying = false
+            }
+            if preview.takeTablesChange() { tables?.tablesChanged() }
+            if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
+            tables?.layoutGrids()
+            attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
+            (view as? EditorTextView)?.gridsNeedLayout()
             syncBridge(for: view)
             return true
         }
@@ -2052,8 +2187,10 @@ struct MarkdownTextView: NSViewRepresentable {
             guard !view.hasMarkedText(), let preview, preview.expandAllHeadings() else { return }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: view)
@@ -2073,8 +2210,10 @@ struct MarkdownTextView: NSViewRepresentable {
             }
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             tables?.layoutGrids()
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             (view as? EditorTextView)?.gridsNeedLayout()
             onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             syncBridge(for: view)
@@ -2112,7 +2251,9 @@ struct MarkdownTextView: NSViewRepresentable {
             view.typingAttributes = preview.typingAttributes(at: view.selectedRange().location)
             if preview.takeTablesChange() { tables?.tablesChanged() }
             if preview.takeAttachmentsChange() { attachments?.attachmentsChanged() }
+            if preview.takeNoteEmbedsChange() { noteEmbeds?.noteEmbedsChanged() }
             attachments?.layoutAttachments()
+            noteEmbeds?.layoutNoteEmbeds()
             if preview.context.collapsedHeadings != beforeCollapsed {
                 onCollapsedHeadingsChange?(preview.collapsedHeadingKeys())
             }
@@ -2179,14 +2320,24 @@ final class EditorTextView: NSTextView {
         coordinator?.preview?.headingDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
+    func calloutDisclosure(at point: NSPoint) -> Int? {
+        coordinator?.preview?.calloutDisclosure(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
+    }
+
     func linkMatch(at point: NSPoint) -> MarkdownEdits.LinkMatch? {
         coordinator?.preview?.linkMatch(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
+    }
+
+    func inlineTapMatch(at point: NSPoint) -> MarkdownEdits.InlineTap? {
+        coordinator?.preview?.inlineTapMatch(atContainerPoint: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
     /// A press on a checkbox, heading disclosure chevron, or link, waiting to see whether it is a click or the start of a selection.
     private var pressOnBox: (paragraph: Int, down: NSEvent)?
     private var pressOnHeadingFold: (paragraph: Int, down: NSEvent)?
+    private var pressOnCalloutFold: (paragraph: Int, down: NSEvent)?
     private var pressOnLink: (match: MarkdownEdits.LinkMatch, down: NSEvent)?
+    private var pressOnInlineTap: (match: MarkdownEdits.InlineTap, down: NSEvent)?
     private var contextMenuLinkMatch: MarkdownEdits.LinkMatch?
     private weak var checkboxOverlay: CheckboxOverlayView?
     private var cursorTrackingArea: NSTrackingArea?
@@ -2237,11 +2388,11 @@ final class EditorTextView: NSTextView {
             NSCursor.arrow.set()
             return true
         }
-        if headingDisclosure(at: point) != nil {
+        if headingDisclosure(at: point) != nil || calloutDisclosure(at: point) != nil {
             NSCursor.pointingHand.set()
             return true
         }
-        if coordinator?.bridge != nil, linkMatch(at: point) != nil {
+        if coordinator?.bridge != nil, inlineTapMatch(at: point) != nil || linkMatch(at: point) != nil {
             NSCursor.pointingHand.set()
             return true
         }
@@ -2290,18 +2441,21 @@ final class EditorTextView: NSTextView {
         super.layout()
         coordinator?.tables?.layoutGrids()
         coordinator?.attachments?.layoutAttachments()
+        coordinator?.noteEmbeds?.layoutNoteEmbeds()
     }
 
     override func prepareContent(in rect: NSRect) {
         super.prepareContent(in: rect)
         coordinator?.tables?.layoutGrids()
         coordinator?.attachments?.layoutAttachments()
+        coordinator?.noteEmbeds?.layoutNoteEmbeds()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         coordinator?.tables?.layoutGrids()
         coordinator?.attachments?.layoutAttachments()
+        coordinator?.noteEmbeds?.layoutNoteEmbeds()
     }
 
     /// The grids are this view's children to a screen reader too.
@@ -2312,7 +2466,9 @@ final class EditorTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         pressOnBox = nil
         pressOnHeadingFold = nil
+        pressOnCalloutFold = nil
         pressOnLink = nil
+        pressOnInlineTap = nil
         let point = convert(event.locationInWindow, from: nil)
         let plain = event.clickCount == 1 && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
         if plain, let paragraph = taskParagraph(at: point) {
@@ -2324,9 +2480,19 @@ final class EditorTextView: NSTextView {
             pressOnHeadingFold = (paragraph, event)
             return
         }
-        if plain || event.modifierFlags.contains(.command), coordinator?.bridge != nil, let match = linkMatch(at: point) {
-            pressOnLink = (match, event)
+        if plain, let paragraph = calloutDisclosure(at: point) {
+            pressOnCalloutFold = (paragraph, event)
             return
+        }
+        if plain || event.modifierFlags.contains(.command), coordinator?.bridge != nil {
+            if let tap = inlineTapMatch(at: point) {
+                pressOnInlineTap = (tap, event)
+                return
+            }
+            if let match = linkMatch(at: point) {
+                pressOnLink = (match, event)
+                return
+            }
         }
         super.mouseDown(with: event)
         // A click under a table that ends the note, with no line ending, is a click for a line to write on.
@@ -2346,8 +2512,18 @@ final class EditorTextView: NSTextView {
             super.mouseDown(with: press.down)
             return
         }
+        if let press = pressOnCalloutFold {
+            pressOnCalloutFold = nil
+            super.mouseDown(with: press.down)
+            return
+        }
         if let press = pressOnLink {
             pressOnLink = nil
+            super.mouseDown(with: press.down)
+            return
+        }
+        if let press = pressOnInlineTap {
+            pressOnInlineTap = nil
             super.mouseDown(with: press.down)
             return
         }
@@ -2365,9 +2541,19 @@ final class EditorTextView: NSTextView {
             coordinator?.toggleHeadingFold(paragraphAt: press.paragraph, in: self)
             return
         }
+        if let press = pressOnCalloutFold {
+            pressOnCalloutFold = nil
+            coordinator?.toggleCalloutFold(paragraphAt: press.paragraph, in: self)
+            return
+        }
         if let press = pressOnLink {
             pressOnLink = nil
             coordinator?.bridge?.onOpenLinkDestination?(press.match)
+            return
+        }
+        if let press = pressOnInlineTap {
+            pressOnInlineTap = nil
+            coordinator?.bridge?.onOpenInlineTap?(press.match)
             return
         }
         super.mouseUp(with: event)

@@ -146,7 +146,7 @@ import Testing
 
     @Test func aPlaceholderOnlyForAFolderGitHubDoesNotHave() throws {
         let t = tree(["notes/a.md", "assets/photo.bin"])
-        #expect(try MovePlanner.placeholder(for: "Ideas", t) == "Ideas/_folder.md")
+        #expect(try MovePlanner.placeholder(for: "Ideas", t) == "Ideas/.gitkeep")
         #expect(try MovePlanner.placeholder(for: "notes", t) == nil)
         #expect(try MovePlanner.placeholder(for: "ASSETS", t) == nil, "any file keeps a folder, in any case")
         #expect(throws: MoveProblem.notAllowed("private")) { try MovePlanner.placeholder(for: "private", t) }
@@ -160,6 +160,7 @@ import Testing
         #expect(FolderPlaceholder.isPlaceholder(p))
         #expect(!FolderPlaceholder.isPlaceholder("notes/folder.md"))
         let (notes, folders) = FolderPlaceholder.listing(["notes/a.md", p, "רעיונות/_folder.md"])
+        #expect(FolderPlaceholder.isPlaceholder("רעיונות/_folder.md"), "legacy placeholders remain recognized")
         #expect(notes == ["notes/a.md"])
         #expect(folders == ["notes/Ideas", "רעיונות"])
         let tree = FolderNode.tree(paths: notes, emptyFolders: folders)
