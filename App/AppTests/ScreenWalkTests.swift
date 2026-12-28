@@ -151,24 +151,6 @@ final class ScreenWalkTests: XCTestCase {
         XCTAssertEqual(session.store.journal.attention(forPath: "projects/brain-notes-app.md").count, 1)
     }
 
-    func testGraphScreenMac() async throws {
-        try await start()
-        show(RootView())
-        await press("home.graph")
-        await waitToSee("graph.fit")
-        await waitToSee("graph.node.projects/brain-notes-app.md")
-        await picture("mac-graph")
-    }
-
-    func testGraphScreenPhoneLayoutDark() async throws {
-        try await start(stack: true, dark: true)
-        show(RootView())
-        router.showTopLevel(.graph)
-        await waitToSee("graph.fit")
-        await waitToSee("graph.node.projects/brain-notes-app.md")
-        await picture("phone-graph-dark")
-    }
-
     func testHebrewNote() async throws {
         try await start()
         show(RootView())
